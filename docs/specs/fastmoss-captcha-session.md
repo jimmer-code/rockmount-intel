@@ -1,0 +1,51 @@
+---
+status: done
+owner: engineering
+updated: 2026-12-04
+summary: FastMoss 风控验证码（腾讯点选）的自动过检服务：视觉模型识别 + 真实浏览器点击，让 market-intel 采集全自动跑通，不再依赖人工接管。
+---
+
+# FastMoss 验证码自动过检服务
+
+## 1. 背景与目标
+
+- FastMoss 的登录态 API 会被风控随机拦下：端点返回 `MSG_SAFE_0001`，前端弹出腾讯防水墙「按顺序点选图标」验证码。此前每次都要人工去浏览器里点一次，采集无法无人值守。
+- 目标：用视觉模型替代人工点击，把「弹验证码 → 人工过检」这一步自动化，market-intel 连接器被拦时自我恢复。
+
+## 2. 范围
+
+### 要做什么
+
+- [x] 本地服务 `apps/fastmoss-session`：HTTP API（`POST /ensure`、`GET /session`、`GET /health`）+ CLI（`serve` / `ensure` / `status`）。
+- [x] 过检流程：探测 gate（`saleRank` 是否还返回 `MSG_SAFE_0001`）→ 被拦则刷新登录态拿 `fd_tk` → 有头 Chrome 打开 saleslist → 等站点自己弹验证码（25s 未弹则注入腾讯 SDK 手动拉起）→ 截图给视觉模型按序返回目标坐标 → 拟人节奏点击 + OK → 失败自动重试（上限 5 轮）。
+- [x] ticket 处理：站点自弹时前端自行提交 `/api/captcha/verify`；注入拉起时服务代位提交（challenge id 取自 `MSG_SAFE_0001` 响应的 `data.id`）。
+- [x] 通过后把 `FASTMOSS_COOKIE=fd_tk=...` 写回 `~/.rockmount/credentials/fastmoss.env`（保持 0600）。
+- [x] 视觉后端可插拔：默认 `gemini-api analyze` CLI；可选任意 OpenAI 兼容视觉端点或自定义命令。
+- [x] 连接器集成：`packages/market-intel/connectors/fastmoss.ts` 被拦时自动 `POST /ensure` 并重试一次采集；`FASTMOSS_SESSION_DISABLE=1` 关闭。
+
+### 明确不做什么（边界）
+
+- 不做滑块/文字点选等其他题型（实测 FastMoss 当前只有图标点选 subcapclass 2408）。
+- 不在连接器里内置任何反爬绕过逻辑：过检只发生在这个独立本地服务中，语义等同把人工操作自动化。
+- 不对外暴露服务：只绑定 `127.0.0.1`。
+- 不存储/转发凭据到任何地方；凭据只落在本机 env 文件。
+- 服务常驻方式（launchd/cron）不在本需求内，暂由使用方按需 `npm run fastmoss-session:serve` 启动。
+
+## 3. 验收标准（怎么算做完）
+
+- [x] `node apps/fastmoss-session/cli.ts ensure` 在 gate 关闭时一次调用后返回 `status: verified`（2026-12-04 实测通过，`solved: true`）。
+- [x] `--force` 模式在 gate 已放行时也能完整走一遍浏览器求解流程并返回 `verified`（实测 `attempts: 4`）。
+- [x] 无验证码状态下 `ensure` 直接返回 `alreadyValid: true`，不启动浏览器。
+- [x] `node packages/market-intel/runner.ts --sources fastmoss` 全端点拿到真实数据，`captchaOrWafEndpoints` 为空（实测 31 items / 71 signals）。
+- [x] headless Chromium 被 EdgeOne 拦截页挡住时默认走有头模式；验证成功导致的页面跳折不误报失败（gate 探活为最终裁决）。
+- [x] `npm test`（typecheck + 528 单测）全绿。
+
+## 4. 影响的口径或契约
+
+- 连接器 `meta` 新增字段：`sessionServiceEnsure`（`verified` / `unavailable` / `failed:<reason>`）与 `captchaBypassAttempted`，仅采集诊断用，不入库字段口径。
+- 无其他字段/契约变更。
+
+## 5. 待确认问题（Open Questions）
+
+- [ ] 放行窗口的实际 TTL 未知（实测至少几十分钟）。若过期频繁，考虑 launchd 常驻 + 定时 `ensure` 预热；需要观察一段时间后定。
+- [ ] 有头模式会在 Mac mini 桌面弹出 Chrome 窗口。若未来要纯后台运行，需研究 headless 过 EdgeOne 的办法（指纹补丁或 undetected 模式），目前不阻塞。

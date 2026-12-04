@@ -607,6 +607,41 @@ function resultMeta(loginMode: string, statuses: Record<string, number | string>
   return { region: REGION, authMode: loginMode, endpointStatuses: statuses, signedPublicWebApi: true };
 }
 
+// Local session service (apps/fastmoss-session): re-verifies the session in a
+// real browser with a vision solver when the WAF starts issuing MSG_SAFE_0001,
+// then refreshes FASTMOSS_COOKIE. Disabled via FASTMOSS_SESSION_DISABLE=1.
+const SESSION_SERVICE_URL = 'http://127.0.0.1:8737';
+
+async function ensureViaSessionService(ctx: ConnectorContext): Promise<'verified' | 'unavailable' | string> {
+  if ((process.env['FASTMOSS_SESSION_DISABLE'] ?? '') === '1') return 'unavailable';
+  const base = (process.env['FASTMOSS_SESSION_URL'] || SESSION_SERVICE_URL).replace(/\/+$/, '');
+  try {
+    const health = await ctx.http.request(`${base}/health`, { method: 'GET', timeoutMs: 3_000, maxRetries: 0 });
+    if (health.status !== 200) return 'unavailable';
+  } catch {
+    return 'unavailable';
+  }
+  try {
+    const res = await ctx.http.request(`${base}/ensure`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+      timeoutMs: 240_000,
+      maxRetries: 0,
+    });
+    const parsed = JSON.parse(res.text) as { status?: string; reason?: string };
+    return parsed.status === 'verified' ? 'verified' : `failed:${(parsed.reason ?? 'unknown').slice(0, 80)}`;
+  } catch (error) {
+    return `failed:${error instanceof Error ? error.name : 'network'}`;
+  }
+}
+
+function captchaBlocked(out: ConnectorOutput): boolean {
+  if (out.status === 'blocked' && /captcha/i.test(out.reason ?? '')) return true;
+  const eps = out.meta?.['captchaOrWafEndpoints'];
+  return Array.isArray(eps) && eps.length > 0;
+}
+
 export const fastmossConnector: MarketConnector = {
   id: 'fastmoss',
   label: 'FastMoss Brazil',
@@ -614,9 +649,29 @@ export const fastmossConnector: MarketConnector = {
   defaultEnabled: true,
   async collect(ctx: ConnectorContext): Promise<ConnectorOutput> {
     try {
-      const credentials = loadFastmossEnv();
+      let credentials = loadFastmossEnv();
       if (!credentials) return blocked('fastmoss_credentials_missing');
 
+      let out = await collectOnce(ctx, credentials);
+      if (captchaBlocked(out)) {
+        const ensured = await ensureViaSessionService(ctx);
+        if (ensured === 'verified') {
+          const refreshed = loadFastmossEnv();
+          out = await collectOnce(ctx, refreshed ?? credentials);
+          out.meta = { ...(out.meta ?? {}), sessionServiceEnsure: 'verified', captchaBypassAttempted: true };
+        } else {
+          out.meta = { ...(out.meta ?? {}), sessionServiceEnsure: ensured };
+        }
+      }
+      return out;
+    } catch (error) {
+      return blocked('fastmoss_connector_exception', undefined, { error: error instanceof Error ? error.name : 'unknown' });
+    }
+  },
+};
+
+async function collectOnce(ctx: ConnectorContext, credentials: FastmossCredentials): Promise<ConnectorOutput> {
+    try {
       let auth: AuthState;
       if (credentials.cookie) auth = { cookie: credentials.cookie, mode: 'cookie' };
       else if (credentials.token) auth = { token: credentials.token, mode: 'token' };
@@ -797,5 +852,4 @@ export const fastmossConnector: MarketConnector = {
     } catch (error) {
       return blocked('fastmoss_connector_exception', undefined, { error: error instanceof Error ? error.name : 'unknown' });
     }
-  },
-};
+}
