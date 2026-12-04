@@ -465,6 +465,7 @@ describe('publish merchant audit regressions', () => {
       assert.equal(macro.latest.cnyBrlStatus, 'ok');
       assert.equal(macro.latest.cnyBrlWarning, null);
       assert.equal(macro.latest.impliedUsdCny, 7.1);
+      assert.equal(macro.latest.usdCny, 7.1);
       assert.equal(macro.latest.fxDateGapDays, 0);
       assert.equal(macro.series.chinaImportTotal.find(point => point.period === '2026-10')?.yoyPct, 31.3302);
       assert.equal(macro.series.chinaImportTotal.find(point => point.period === '2026-09')?.momPct, null);
@@ -672,6 +673,9 @@ describe('brazil reference platform fee tiers', () => {
     assert.deepEqual(ml.priceCliffs?.map(cliff => [cliff.cliffKey, cliff.thresholdBrl, cliff.kind, cliff.recommendedBelowBrl]), [
       ['ml_free_shipping_79', 79, 'free_shipping_mandatory', 78.9],
     ]);
+    assert.ok(ml.notesZh.some(note => note.includes('Full/Coleta') && note.includes('固定费为 0') && note.includes('互斥')));
+    assert.ok(ml.notesZh.some(note => note.includes('Flex/Self') && note.includes('R$6.75') && note.includes('自配送')));
+    assert.ok(ml.notesZh.some(note => note.includes('≥R$79') && note.includes('强制包邮') && note.includes('互斥')));
     assert.equal(ml.requiresLocalCnpj, true);
   });
 
@@ -684,6 +688,17 @@ describe('brazil reference platform fee tiers', () => {
     ]);
     assert.deepEqual(amazon.commissionPctRange, [10, 15]);
     assert.deepEqual(amazon.fixedPerItemFeeBrlRange, [0, 2]);
+    assert.deepEqual(amazon.priceCliffs?.map(cliff => [cliff.cliffKey, cliff.thresholdBrl, cliff.kind, cliff.recommendedBelowBrl]), [
+      ['amazon_fulfillment_cliff_79', 79, 'fee_tier_jump', 78.9],
+    ]);
+    const cliff = amazon.priceCliffs?.[0];
+    assert.ok(cliff?.descriptionZh.includes('R$5.65'));
+    assert.ok(cliff?.descriptionZh.includes('R$6.05'));
+    assert.ok(cliff?.descriptionZh.includes('R$10.05'));
+    assert.ok(cliff?.descriptionZh.includes('R$15.55+'));
+    assert.ok(cliff?.descriptionPt.includes('R$5,65'));
+    assert.ok(cliff?.descriptionPt.includes('R$15,55+'));
+    assert.ok(amazon.notesZh.some(note => note.includes('FBA/DBA') && note.includes('重量分档') && note.includes('互斥')));
     assert.equal(amazon.requiresLocalCnpj, true);
   });
 
@@ -749,7 +764,21 @@ describe('cny brl cross-rate resolution', () => {
     assert.equal(result.cnyBrlStatus, 'ok');
     assert.equal(result.cnyBrlWarning, null);
     assert.equal(result.impliedUsdCny, 6.6587);
+    assert.equal(result.usdCny, 6.6587);
     assert.equal(result.fxDateGapDays, 0);
+  });
+
+  it('prefers the same-source ECB cross over mixed-source input and direct quotes', () => {
+    const result = resolveCnyBrlCrossRate({
+      usdBrlSeries: [{ period: '2026-12-03', value: 5.7035, source: 'bcb_macro' }],
+      usdCnySeries: [{ period: '2026-12-03', value: 6.6706, source: 'bcb_macro', extra: { brlRate: 5.699 } }],
+      directCnySeries: [{ period: '2026-12-03', value: 0.2, source: 'unverified_direct' }],
+    });
+    assert.equal(result.cnyBrlEstimate, 0.854346);
+    assert.equal(result.cnyBrlSource, 'frankfurter_ecb_cross');
+    assert.equal(result.cnyBrlStatus, 'ok');
+    assert.equal(result.impliedUsdCny, 6.6759);
+    assert.equal(result.usdCny, 6.6706);
   });
 
   it('prefers an exact date and otherwise the closest observation within three days', () => {
@@ -811,7 +840,10 @@ describe('cny brl cross-rate resolution', () => {
     });
     assert.equal(divergent.cnyBrlStatus, 'degraded');
     assert.equal(divergent.cnyBrlWarning, 'cny_brl_source_divergence');
-    assert.equal(divergent.cnyBrlEstimate, 0.841981);
+    assert.equal(divergent.cnyBrlEstimate, 0.757806);
+    assert.equal(divergent.cnyBrlSource, 'frankfurter_ecb_cross');
+    assert.equal(divergent.impliedUsdCny, 7.3983);
+    assert.equal(divergent.usdCny, 6.6587);
 
     const extreme = resolveCnyBrlCrossRate({
       usdBrlSeries: usdBrl,
@@ -820,6 +852,7 @@ describe('cny brl cross-rate resolution', () => {
     assert.equal(extreme.cnyBrlEstimate, null);
     assert.equal(extreme.cnyBrlStatus, 'invalid');
     assert.equal(extreme.cnyBrlWarning, 'cny_brl_source_divergence_extreme');
+    assert.equal(extreme.usdCny, 6.6587);
   });
 
   it('rejects an implied USD/CNY outside the plausible band', () => {
@@ -831,9 +864,20 @@ describe('cny brl cross-rate resolution', () => {
     assert.equal(result.cnyBrlStatus, 'invalid');
     assert.equal(result.cnyBrlWarning, 'cny_brl_implied_usd_cny_out_of_range');
     assert.equal(result.impliedUsdCny, 0.9);
+    assert.equal(result.usdCny, 0.9);
   });
 
-  it('trusts a direct CNY/BRL quote only when its implied USD/CNY is plausible', () => {
+  it('uses a direct CNY/BRL quote only when USD/CNY is absent and the implied rate is plausible', () => {
+    const crossWins = resolveCnyBrlCrossRate({
+      usdBrlSeries: usdBrl,
+      usdCnySeries: [{ period: '2026-12-03', value: 6.6587, source: 'bcb_macro' }],
+      directCnySeries: [{ period: '2026-12-03', value: 0.2, source: 'unverified_direct' }],
+    });
+    assert.equal(crossWins.cnyBrlEstimate, 0.841981);
+    assert.equal(crossWins.cnyBrlSource, 'bcb_cross_rate');
+    assert.equal(crossWins.cnyBrlStatus, 'ok');
+    assert.equal(crossWins.usdCny, 6.6587);
+
     const direct = resolveCnyBrlCrossRate({
       usdBrlSeries: usdBrl,
       usdCnySeries: [],
@@ -843,6 +887,7 @@ describe('cny brl cross-rate resolution', () => {
     assert.equal(direct.cnyBrlStatus, 'ok');
     assert.equal(direct.impliedUsdCny, 6.6587);
     assert.equal(direct.cnyBrlSource, 'bcb_macro');
+    assert.equal(direct.usdCny, null);
 
     const corrupt = resolveCnyBrlCrossRate({
       usdBrlSeries: usdBrl,
@@ -852,6 +897,7 @@ describe('cny brl cross-rate resolution', () => {
     assert.equal(corrupt.cnyBrlEstimate, null);
     assert.equal(corrupt.cnyBrlStatus, 'invalid');
     assert.equal(corrupt.cnyBrlWarning, 'cny_brl_implied_usd_cny_out_of_range');
+    assert.equal(corrupt.usdCny, null);
   });
 
   it('reports missing series as degraded rather than fabricating a rate', () => {
@@ -859,28 +905,35 @@ describe('cny brl cross-rate resolution', () => {
     assert.equal(result.cnyBrlEstimate, null);
     assert.equal(result.cnyBrlStatus, 'degraded');
     assert.equal(result.cnyBrlWarning, 'cny_brl_series_missing');
+    assert.equal(result.usdCny, null);
   });
 });
 
 describe('publish fx gate and briefing degradation', () => {
-  it('rejects a corrupted cnyBrlEstimate in validatePublicBundle', async () => {
+  it('rejects corrupted FX values and stale implied USD/CNY in validatePublicBundle', async () => {
     const store = createPopulatedStore();
     const outDir = mkdtempSync(path.join(os.tmpdir(), 'rockmount-intel-export-'));
     try {
       const result = await exportPublicSnapshot(store, { outDir, editionDate: '2026-12-03', now: () => new Date('2026-12-04T12:00:00Z'), dryRun: true });
-      const corrupted = JSON.parse(JSON.stringify(result.bundle)) as PublicSnapshotBundle;
+      const cloneBundle = () => JSON.parse(JSON.stringify(result.bundle)) as PublicSnapshotBundle;
+      assert.equal(validatePublicBundle(result.bundle).violations.some(violation => violation.code === 'fx_cross_rate_mismatch'), false);
 
-      corrupted.macro.latest.cnyBrlEstimate = 0.2;
-      assert.ok(validatePublicBundle(corrupted).violations.some(violation => violation.code === 'fx_cross_rate_implausible'));
+      for (const badEstimate of [0, -0.2, 0.2, 2.5]) {
+        const corrupted = cloneBundle();
+        corrupted.macro.latest.cnyBrlEstimate = badEstimate;
+        assert.ok(validatePublicBundle(corrupted).violations.some(violation => violation.code === 'fx_cross_rate_implausible'), `estimate ${badEstimate}`);
+      }
 
-      corrupted.macro.latest.cnyBrlEstimate = 2.5;
-      assert.ok(validatePublicBundle(corrupted).violations.some(violation => violation.code === 'fx_cross_rate_implausible'));
-
-      corrupted.macro.latest.cnyBrlEstimate = null;
-      corrupted.macro.latest.cnyBrlStatus = 'invalid';
-      corrupted.macro.latest.cnyBrlWarning = 'cny_brl_source_divergence_extreme';
-      const invalidStatus = validatePublicBundle(corrupted);
+      const invalidBundle = cloneBundle();
+      invalidBundle.macro.latest.cnyBrlEstimate = null;
+      invalidBundle.macro.latest.cnyBrlStatus = 'invalid';
+      invalidBundle.macro.latest.cnyBrlWarning = 'cny_brl_source_divergence_extreme';
+      const invalidStatus = validatePublicBundle(invalidBundle);
       assert.ok(invalidStatus.violations.some(violation => violation.code === 'fx_cross_rate_invalid' && violation.detail === 'cny_brl_source_divergence_extreme'));
+
+      const mismatched = cloneBundle();
+      mismatched.macro.latest.impliedUsdCny = (mismatched.macro.latest.impliedUsdCny ?? 0) + 0.1;
+      assert.ok(validatePublicBundle(mismatched).violations.some(violation => violation.code === 'fx_cross_rate_mismatch'));
     } finally {
       store.close();
     }

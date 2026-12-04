@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
+import { FX_IMPLIED_USD_CNY_MAX, FX_IMPLIED_USD_CNY_MIN } from './fx-cross.ts';
 import {
   PUBLIC_DATA_FILES,
   PUBLIC_SCHEMA_VERSION,
@@ -270,14 +271,31 @@ export function validatePublicBundle(
       detail: macroLatest.cnyBrlWarning ?? undefined,
     });
   }
-  if (macroLatest.usdBrl !== null && macroLatest.cnyBrlEstimate !== null) {
+  if (macroLatest.cnyBrlEstimate !== null && (!Number.isFinite(macroLatest.cnyBrlEstimate) || macroLatest.cnyBrlEstimate <= 0)) {
+    violations.push({
+      code: 'fx_cross_rate_implausible',
+      message: 'macro.latest.cnyBrlEstimate must be positive when present',
+      detail: String(macroLatest.cnyBrlEstimate),
+    });
+  }
+  if (macroLatest.usdBrl !== null && macroLatest.cnyBrlEstimate !== null && macroLatest.cnyBrlEstimate > 0) {
     const impliedUsdCny = macroLatest.usdBrl / macroLatest.cnyBrlEstimate;
-    if (!Number.isFinite(impliedUsdCny) || impliedUsdCny < 5.0 || impliedUsdCny > 9.5) {
+    if (!Number.isFinite(impliedUsdCny) || impliedUsdCny < FX_IMPLIED_USD_CNY_MIN || impliedUsdCny > FX_IMPLIED_USD_CNY_MAX) {
       violations.push({
         code: 'fx_cross_rate_implausible',
         message: 'USD/BRL and CNY/BRL implied USD/CNY is outside plausible bounds [5.0, 9.5]',
         detail: String(impliedUsdCny),
       });
+    }
+    if (macroLatest.impliedUsdCny !== null && macroLatest.impliedUsdCny !== undefined) {
+      const storedImpliedUsdCny = macroLatest.impliedUsdCny;
+      if (!Number.isFinite(storedImpliedUsdCny) || Math.abs(impliedUsdCny - storedImpliedUsdCny) > 0.05) {
+        violations.push({
+          code: 'fx_cross_rate_mismatch',
+          message: 'macro.latest.impliedUsdCny does not match USD/BRL divided by CNY/BRL',
+          detail: `computed=${impliedUsdCny} stored=${storedImpliedUsdCny}`,
+        });
+      }
     }
   }
 

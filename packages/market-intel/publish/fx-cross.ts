@@ -13,6 +13,7 @@ export const FX_SOURCE_WARN_DIFF_PCT = 5;
 export const FX_SOURCE_INVALID_DIFF_PCT = 15;
 
 export const FX_SOURCE_BCB_CROSS = 'bcb_cross_rate';
+export const FX_SOURCE_ECB_CROSS = 'frankfurter_ecb_cross';
 export const FX_SOURCE_ECB_FALLBACK = 'frankfurter_ecb_fallback';
 
 export type CnyBrlStatus = 'ok' | 'degraded' | 'invalid';
@@ -37,6 +38,7 @@ export interface CnyBrlCrossRateResult {
   cnyBrlStatus: CnyBrlStatus;
   cnyBrlWarning: string | null;
   impliedUsdCny: number | null;
+  usdCny: number | null;
   fxDateGapDays: number | null;
 }
 
@@ -117,6 +119,7 @@ function invalidResult(
   fxDateGapDays: number | null,
   cnyBrlDate: string | null,
   cnyBrlSource: string | null,
+  usdCny: number | null,
 ): CnyBrlCrossRateResult {
   return {
     cnyBrlEstimate: null,
@@ -125,6 +128,7 @@ function invalidResult(
     cnyBrlStatus: 'invalid',
     cnyBrlWarning: warning,
     impliedUsdCny,
+    usdCny,
     fxDateGapDays,
   };
 }
@@ -139,6 +143,7 @@ function missingResult(): CnyBrlCrossRateResult {
     cnyBrlStatus: 'degraded',
     cnyBrlWarning: 'cny_brl_series_missing',
     impliedUsdCny: null,
+    usdCny: null,
     fxDateGapDays: null,
   };
 }
@@ -152,85 +157,100 @@ function impliedUsdCnyInBounds(implied: number | null): boolean {
 }
 
 /**
- * Resolve the published CNY/BRL rate. A direct observation wins when it passes
- * the implied USD/CNY sanity check. Otherwise USD/BRL and USD/CNY are aligned
- * by date and cross-checked against the optional same-source ECB BRL rate.
+ * Resolve the published CNY/BRL rate. An aligned USD/CNY series wins. When it
+ * carries a same-source ECB USD/BRL rate, the published cross uses that single
+ * ECB request and the BCB PTAX cross becomes a divergence check. A direct
+ * CNY/BRL series is only a fallback when no USD/CNY series is usable.
  */
 export function resolveCnyBrlCrossRate(input: CnyBrlCrossRateInput): CnyBrlCrossRateResult {
   const usdBrl = latestPoint(input.usdBrlSeries);
-  const direct = latestPoint(input.directCnySeries);
+  const usdCnySeriesUsable = latestPoint(input.usdCnySeries) !== null;
 
-  if (direct) {
-    const implied = usdBrl ? impliedUsdCnyFor(usdBrl.value, direct.value) : null;
-    if (implied !== null && !impliedUsdCnyInBounds(implied)) {
-      return invalidResult('cny_brl_implied_usd_cny_out_of_range', implied, null, direct.period, direct.source ?? 'direct_cny_brl');
+  if (usdBrl && usdCnySeriesUsable) {
+    const aligned = alignToDate(usdBrl.period, input.usdCnySeries);
+    if (aligned) {
+      const usdCny = aligned.point;
+      const fxDateGapDays = aligned.gapDays;
+      const ecbBrlRate = readPositiveNumber(usdCny.extra, 'brlRate');
+      const crossSource = ecbBrlRate === null ? FX_SOURCE_BCB_CROSS : FX_SOURCE_ECB_CROSS;
+      if (!impliedUsdCnyInBounds(usdCny.value)) {
+        return invalidResult('cny_brl_implied_usd_cny_out_of_range', round4(usdCny.value), fxDateGapDays, usdCny.period, crossSource, usdCny.value);
+      }
+
+      const bcbCross = round6(usdBrl.value / usdCny.value);
+      const ecbCross = ecbBrlRate === null ? null : round6(ecbBrlRate / usdCny.value);
+      const gapDays = fxDateGapDays ?? 0;
+
+      let candidate = bcbCross;
+      let source = FX_SOURCE_BCB_CROSS;
+      let status: CnyBrlStatus = 'ok';
+      let warning: string | null = null;
+
+      if (ecbCross !== null) {
+        candidate = ecbCross;
+        source = FX_SOURCE_ECB_CROSS;
+        const diffPct = Math.abs((bcbCross - ecbCross) / ecbCross) * 100;
+        if (diffPct > FX_SOURCE_INVALID_DIFF_PCT) {
+          return invalidResult('cny_brl_source_divergence_extreme', impliedUsdCnyFor(usdBrl.value, candidate), fxDateGapDays, usdCny.period, source, usdCny.value);
+        }
+        if (gapDays > FX_DEGRADED_MAX_GAP_DAYS) {
+          source = FX_SOURCE_ECB_FALLBACK;
+          status = 'degraded';
+          warning = 'cny_brl_date_mismatch_fallback';
+        } else if (diffPct > FX_SOURCE_WARN_DIFF_PCT) {
+          status = 'degraded';
+          warning = 'cny_brl_source_divergence';
+        } else if (gapDays > FX_ALIGNED_MAX_GAP_DAYS) {
+          status = 'degraded';
+          warning = 'cny_brl_date_lag';
+        }
+      } else if (gapDays > FX_DEGRADED_MAX_GAP_DAYS) {
+        status = 'degraded';
+        warning = 'cny_brl_date_mismatch';
+      } else if (gapDays > FX_ALIGNED_MAX_GAP_DAYS) {
+        status = 'degraded';
+        warning = 'cny_brl_date_lag';
+      }
+
+      const impliedUsdCny = impliedUsdCnyFor(usdBrl.value, candidate);
+      if (!impliedUsdCnyInBounds(impliedUsdCny)) {
+        return invalidResult('cny_brl_implied_usd_cny_out_of_range', impliedUsdCny, fxDateGapDays, usdCny.period, source, usdCny.value);
+      }
+
+      return {
+        cnyBrlEstimate: candidate,
+        cnyBrlDate: usdCny.period,
+        cnyBrlSource: source,
+        cnyBrlStatus: status,
+        cnyBrlWarning: warning,
+        impliedUsdCny,
+        usdCny: usdCny.value,
+        fxDateGapDays,
+      };
     }
-    return {
-      cnyBrlEstimate: direct.value,
-      cnyBrlDate: direct.period,
-      cnyBrlSource: direct.source ?? 'direct_cny_brl',
-      cnyBrlStatus: 'ok',
-      cnyBrlWarning: null,
-      impliedUsdCny: implied,
-      fxDateGapDays: null,
-    };
   }
 
-  if (!usdBrl) return missingResult();
-  const aligned = alignToDate(usdBrl.period, input.usdCnySeries);
-  if (!aligned) return missingResult();
-
-  const usdCny = aligned.point;
-  const fxDateGapDays = aligned.gapDays;
-  const bcbCross = round6(usdBrl.value / usdCny.value);
-  const bcbImplied = impliedUsdCnyFor(usdBrl.value, bcbCross);
-  if (!impliedUsdCnyInBounds(bcbImplied)) {
-    return invalidResult('cny_brl_implied_usd_cny_out_of_range', bcbImplied, fxDateGapDays, usdCny.period, FX_SOURCE_BCB_CROSS);
+  if (!usdCnySeriesUsable) {
+    const direct = latestPoint(input.directCnySeries);
+    if (direct) {
+      const implied = usdBrl ? impliedUsdCnyFor(usdBrl.value, direct.value) : null;
+      if (implied !== null && !impliedUsdCnyInBounds(implied)) {
+        return invalidResult('cny_brl_implied_usd_cny_out_of_range', implied, null, direct.period, direct.source ?? 'direct_cny_brl', null);
+      }
+      return {
+        cnyBrlEstimate: direct.value,
+        cnyBrlDate: direct.period,
+        cnyBrlSource: direct.source ?? 'direct_cny_brl',
+        cnyBrlStatus: 'ok',
+        cnyBrlWarning: null,
+        impliedUsdCny: implied,
+        usdCny: null,
+        fxDateGapDays: null,
+      };
+    }
   }
 
-  const ecbBrlRate = readPositiveNumber(usdCny.extra, 'brlRate');
-  const ecbCross = ecbBrlRate === null ? null : round6(ecbBrlRate / usdCny.value);
-  const gapDays = fxDateGapDays ?? 0;
-
-  let candidate = bcbCross;
-  let source = FX_SOURCE_BCB_CROSS;
-  let status: CnyBrlStatus = 'ok';
-  let warning: string | null = null;
-
-  if (ecbCross !== null) {
-    const diffPct = Math.abs((bcbCross - ecbCross) / ecbCross) * 100;
-    if (diffPct > FX_SOURCE_INVALID_DIFF_PCT) {
-      return invalidResult('cny_brl_source_divergence_extreme', bcbImplied, fxDateGapDays, usdCny.period, FX_SOURCE_BCB_CROSS);
-    }
-    if (gapDays > FX_DEGRADED_MAX_GAP_DAYS) {
-      candidate = ecbCross;
-      source = FX_SOURCE_ECB_FALLBACK;
-      status = 'degraded';
-      warning = 'cny_brl_date_mismatch_fallback';
-    } else if (diffPct > FX_SOURCE_WARN_DIFF_PCT) {
-      status = 'degraded';
-      warning = 'cny_brl_source_divergence';
-    } else if (gapDays > FX_ALIGNED_MAX_GAP_DAYS) {
-      status = 'degraded';
-      warning = 'cny_brl_date_lag';
-    }
-  } else if (gapDays > FX_DEGRADED_MAX_GAP_DAYS) {
-    status = 'degraded';
-    warning = 'cny_brl_date_mismatch';
-  } else if (gapDays > FX_ALIGNED_MAX_GAP_DAYS) {
-    status = 'degraded';
-    warning = 'cny_brl_date_lag';
-  }
-
-  return {
-    cnyBrlEstimate: candidate,
-    cnyBrlDate: usdCny.period,
-    cnyBrlSource: source,
-    cnyBrlStatus: status,
-    cnyBrlWarning: warning,
-    impliedUsdCny: impliedUsdCnyFor(usdBrl.value, candidate),
-    fxDateGapDays,
-  };
+  return missingResult();
 }
 
 function readPositiveNumber(extra: Record<string, unknown> | undefined, key: string): number | null {
