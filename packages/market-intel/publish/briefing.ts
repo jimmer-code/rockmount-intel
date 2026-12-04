@@ -9,6 +9,7 @@ import {
   type DailyBriefingSnapshot,
 } from './contract.ts';
 import { scanPublicSafety, verifyBriefingFacts, type GateViolation } from './fact-gate.ts';
+import { resolveCnyBrlCrossRate } from './fx-cross.ts';
 
 interface MacroPointRow {
   seriesKey: string;
@@ -57,10 +58,6 @@ function numeric(value: unknown): number | null {
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
-}
-
-function round6(value: number): number {
-  return Math.round(value * 1_000_000) / 1_000_000;
 }
 
 function isRecordValue(value: unknown): value is Record<string, unknown> {
@@ -343,11 +340,14 @@ export function buildBriefingEvidencePack(store: MarketIntelStore, editionDate: 
     });
   }
 
-  const directCny = latestTwo(series.get('cny_brl'))?.latest ?? latestTwo(series.get('cny_brl_estimate'))?.latest ?? null;
-  const usdCny = latestTwo(series.get('usd_cny'))?.latest ?? null;
-  const cnyBrlEstimate = directCny?.value ?? (usd && usdCny && usdCny.value !== 0 ? round6(usd.latest.value / usdCny.value) : null);
-  const cnyPeriod = directCny?.period ?? usdCny?.period ?? usd?.latest.period ?? editionDate;
-  const cnySource = directCny?.source ?? usdCny?.source ?? 'derived:bcb_macro';
+  const cnyCross = resolveCnyBrlCrossRate({
+    usdBrlSeries: series.get('usd_brl_ptax_sell') ?? [],
+    usdCnySeries: series.get('usd_cny') ?? [],
+    directCnySeries: [...(series.get('cny_brl') ?? []), ...(series.get('cny_brl_estimate') ?? [])],
+  });
+  const cnyBrlEstimate = cnyCross.cnyBrlEstimate;
+  const cnyPeriod = cnyCross.cnyBrlDate ?? usd?.latest.period ?? editionDate;
+  const cnySource = cnyCross.cnyBrlSource ?? 'derived:bcb_macro';
   if (cnyBrlEstimate !== null) {
     addFact(facts, {
       category: 'macro_fx',
@@ -605,7 +605,7 @@ export function buildBriefingEvidencePack(store: MarketIntelStore, editionDate: 
     });
   }
 
-  return { market: 'BR', editionDate, facts, attentionConnectors };
+  return { market: 'BR', editionDate, facts, attentionConnectors, cnyBrlStatus: cnyCross.cnyBrlStatus, cnyBrlWarning: cnyCross.cnyBrlWarning };
 }
 
 function labelTail(label: string): string {
@@ -761,6 +761,13 @@ export function generateDeterministicBriefing(
   const executiveSummary = `${summaryFragments.join('；')}。以上判断只引用已入库事实，缺失维度按数据缺口处理。`;
 
   const riskNotes = ['FastMoss 的销量与 GMV 是平台估算口径，不能当作真实成交。'];
+  if (pack.cnyBrlStatus === 'invalid') {
+    riskNotes.push('人民币兑雷亚尔汇率未通过交叉校验，本轮不展示 CNY/BRL 折算，采购测算请改用 USD/BRL 或直接询价。');
+  } else if (pack.cnyBrlStatus === 'degraded' && pack.cnyBrlWarning === 'cny_brl_series_missing') {
+    riskNotes.push('人民币兑雷亚尔汇率缺少可用的 USD/CNY 或直连报价，本轮不展示 CNY/BRL 折算。');
+  } else if (pack.cnyBrlStatus === 'degraded') {
+    riskNotes.push('人民币兑雷亚尔汇率来自交叉推算，存在数据日期或来源差异，使用前请按当日牌价复核。');
+  }
   if (attentionConnectors) {
     riskNotes.push(`有 ${attentionConnectors.formatted} 个连接器处于 partial、blocked、error 或 never_run，相关维度应按缺口处理。`);
     const attentionSources = pack.attentionConnectors ?? [];

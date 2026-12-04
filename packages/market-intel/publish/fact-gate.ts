@@ -262,6 +262,25 @@ export function validatePublicBundle(
   ];
   for (const [name, snapshot] of namedSnapshots) checkCommonPublicShape(violations, name, snapshot, name !== 'geoMunicipalities');
 
+  const macroLatest = bundle.macro.latest;
+  if (macroLatest.cnyBrlStatus === 'invalid') {
+    violations.push({
+      code: 'fx_cross_rate_invalid',
+      message: 'macro.latest.cnyBrlEstimate failed cross-rate sanity validation',
+      detail: macroLatest.cnyBrlWarning ?? undefined,
+    });
+  }
+  if (macroLatest.usdBrl !== null && macroLatest.cnyBrlEstimate !== null) {
+    const impliedUsdCny = macroLatest.usdBrl / macroLatest.cnyBrlEstimate;
+    if (!Number.isFinite(impliedUsdCny) || impliedUsdCny < 5.0 || impliedUsdCny > 9.5) {
+      violations.push({
+        code: 'fx_cross_rate_implausible',
+        message: 'USD/BRL and CNY/BRL implied USD/CNY is outside plausible bounds [5.0, 9.5]',
+        detail: String(impliedUsdCny),
+      });
+    }
+  }
+
   const expectedStateCodes = new Set(['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO']);
   if (!Array.isArray(bundle.geoStates.states) || bundle.geoStates.states.length !== 27) {
     violations.push({ code: 'state_count_mismatch', message: 'geo-states.json must contain exactly 27 Brazilian states/UFs' });

@@ -10,6 +10,7 @@ import type { GeoRegionInput, MacroSeriesInput, MarketFactorInput, MarketItemInp
 import {
   PRIVATE_OVERLAY_SCHEMA_VERSION,
   PUBLIC_SCHEMA_VERSION,
+  type BrazilUfCode,
   type BriefingEvidencePack,
   type BriefingFact,
   type DailyBriefingSnapshot,
@@ -17,8 +18,18 @@ import {
   type PublicSnapshotBundle,
 } from './contract.ts';
 import { scanPublicSafety, validatePublicBundle, verifyBriefingFacts } from './fact-gate.ts';
-import { generateDeterministicBriefing, generateLlmBriefing } from './briefing.ts';
+import { buildBriefingEvidencePack, generateDeterministicBriefing, generateLlmBriefing } from './briefing.ts';
 import { exportPublicSnapshot } from './exporter.ts';
+import {
+  BRAZIL_UF_CODES,
+  PREP_LEAD_TIME_PRESETS,
+  STATE_INTERNAL_ICMS_PCT,
+  buildBrazilReferenceSnapshot,
+  computeDifalPct,
+  getInternalIcmsPct,
+  getInterstateIcmsPct,
+} from './brazil-reference.ts';
+import { resolveCnyBrlCrossRate } from './fx-cross.ts';
 
 function fact(factId: string, value: number, unit = '', formatted = String(value)): BriefingFact {
   return {
@@ -449,13 +460,19 @@ describe('publish merchant audit regressions', () => {
       const macro = result.bundle.macro;
       assert.equal(macro.latest.usdBrl30dVolatilityPct, 11.5385);
       assert.equal(macro.latest.cnyBrlEstimate, 0.789648);
+      assert.equal(macro.latest.cnyBrlDate, '2026-12-03');
+      assert.equal(macro.latest.cnyBrlSource, 'bcb_cross_rate');
+      assert.equal(macro.latest.cnyBrlStatus, 'ok');
+      assert.equal(macro.latest.cnyBrlWarning, null);
+      assert.equal(macro.latest.impliedUsdCny, 7.1);
+      assert.equal(macro.latest.fxDateGapDays, 0);
       assert.equal(macro.series.chinaImportTotal.find(point => point.period === '2026-10')?.yoyPct, 31.3302);
       assert.equal(macro.series.chinaImportTotal.find(point => point.period === '2026-09')?.momPct, null);
       assert.equal(macro.series.ncmImports[0]?.points.find(point => point.period === '2026-10')?.yoyPct, 40);
       assert.equal(macro.series.ncmImports[0]?.points.find(point => point.period === '2026-09')?.momPct, null);
       assert.equal(result.bundle.catalog.risingQueries.find(row => row.source === 'mercadolivre')?.queryKind, 'commerce');
-      assert.equal(result.bundle.catalog.risingQueries.find(row => row.source === 'google_trends_br')?.queryKind, 'general_trend');
-      assert.deepEqual(result.bundle.catalog.risingQueryCounts, { commerce: 1, generalTrend: 1, total: 2 });
+      assert.equal(result.bundle.catalog.risingQueries.find(row => row.source === 'google_trends_br'), undefined);
+      assert.deepEqual(result.bundle.catalog.risingQueryCounts, { commerce: 1, generalTrend: 0, total: 1, filteredGeneralTrend: 1 });
     } finally {
       store.close();
     }
@@ -474,8 +491,12 @@ describe('publish merchant audit regressions', () => {
       assert.ok(reference.taxAndFees.remessaConformeCrossBorder.some(row => row.referenceStatus === 'historical_benchmark' && row.importTaxPct === 20));
       assert.ok(reference.taxAndFees.remessaConformeCrossBorder.some(row => row.referenceStatus === 'current_reference' && row.importTaxPct === 0));
       assert.equal(reference.taxAndFees.platformFees.length, 4);
+      assert.equal(reference.taxAndFees.vetSpreadPct, 2);
+      assert.equal(reference.defaultPrepLeadDays, 80);
       assert.ok(reference.retailCalendar.length >= 8);
-      assert.equal(reference.retailCalendar.find(row => row.key === 'black_friday')?.seaFreightPrepCutoffDate, '2026-10-08');
+      const blackFriday = reference.retailCalendar.find(row => row.key === 'black_friday');
+      assert.equal(blackFriday?.seaFreightPrepCutoffDate, '2026-09-08');
+      assert.equal(blackFriday?.nextSeaFreightPrepCutoffDate, '2027-09-07');
       assert.equal(existsSync(path.join(outDir, 'data/reference.json')), true);
       const referenceText = readFileSync(path.join(outDir, 'data/reference.json'), 'utf8');
       const referenceSha = createHash('sha256').update(referenceText, 'utf8').digest('hex');
@@ -517,5 +538,495 @@ describe('publish merchant audit regressions', () => {
 
   it('uses private overlay schema v1.1', () => {
     assert.equal(PRIVATE_OVERLAY_SCHEMA_VERSION, '1.1');
+  });
+});
+
+const SOUTH_SOUTHEAST_UF = new Set(['SP', 'RJ', 'MG', 'PR', 'SC', 'RS']);
+
+describe('brazil reference interstate ICMS rules', () => {
+  it('exposes the 27 UF codes with internal modal rates', () => {
+    assert.equal(BRAZIL_UF_CODES.length, 27);
+    assert.equal(new Set(BRAZIL_UF_CODES).size, 27);
+    for (const uf of BRAZIL_UF_CODES) {
+      assert.equal(typeof STATE_INTERNAL_ICMS_PCT[uf], 'number', uf);
+      assert.ok(getInternalIcmsPct(uf) >= 17 && getInternalIcmsPct(uf) <= 23, uf);
+    }
+  });
+
+  it('returns null for same-state operations and 4% for imported goods on every interstate pair', () => {
+    for (const uf of BRAZIL_UF_CODES) {
+      assert.equal(getInterstateIcmsPct(uf, uf, 'domestic'), null);
+      assert.equal(getInterstateIcmsPct(uf, uf, 'imported'), null);
+      assert.equal(computeDifalPct(uf, uf, 'imported'), 0);
+    }
+    for (const origin of BRAZIL_UF_CODES) {
+      for (const dest of BRAZIL_UF_CODES) {
+        if (origin === dest) continue;
+        assert.equal(getInterstateIcmsPct(origin, dest, 'imported'), 4, `${origin}->${dest}`);
+      }
+    }
+    assert.equal(getInterstateIcmsPct('SP', 'RJ', 'imported'), 4);
+    assert.equal(getInterstateIcmsPct('SP', 'AC', 'imported'), 4);
+    assert.equal(getInterstateIcmsPct('SC', 'SP', 'imported'), 4);
+    assert.equal(getInterstateIcmsPct('BA', 'SP', 'imported'), 4);
+  });
+
+  it('applies the domestic 12%/7% matrix across all 27x27 pairs', () => {
+    assert.equal(getInterstateIcmsPct('SP', 'RJ'), 12);
+    assert.equal(getInterstateIcmsPct('SP', 'ES'), 7);
+    assert.equal(getInterstateIcmsPct('SP', 'AC'), 7);
+    assert.equal(getInterstateIcmsPct('ES', 'SP'), 12);
+    assert.equal(getInterstateIcmsPct('BA', 'SP'), 12);
+    assert.equal(getInterstateIcmsPct('SC', 'RJ'), 12);
+    assert.equal(getInterstateIcmsPct('SC', 'MA'), 7);
+    for (const origin of BRAZIL_UF_CODES) {
+      for (const dest of BRAZIL_UF_CODES) {
+        if (origin === dest) continue;
+        const expected = SOUTH_SOUTHEAST_UF.has(origin)
+          ? (SOUTH_SOUTHEAST_UF.has(dest) ? 12 : 7)
+          : 12;
+        assert.equal(getInterstateIcmsPct(origin, dest, 'domestic'), expected, `${origin}->${dest}`);
+      }
+    }
+  });
+
+  it('computes DIFAL as destination internal rate minus interstate rate', () => {
+    assert.equal(computeDifalPct('SP', 'RJ'), 8);
+    assert.equal(computeDifalPct('SP', 'ES'), 10);
+    assert.equal(computeDifalPct('SP', 'RJ', 'imported'), 16);
+    assert.equal(computeDifalPct('SP', 'SP'), 0);
+    assert.equal(getInternalIcmsPct('MA'), 23);
+  });
+
+  it('derives every interstateIcmsFromSpPct row from the shared rule', () => {
+    const reference = buildBrazilReferenceSnapshot('2026-12-03', '2026-12-04T12:00:00.000Z');
+    for (const row of reference.stateFreight) {
+      assert.equal(row.interstateIcmsFromSpPct, getInterstateIcmsPct('SP', row.stateCode as BrazilUfCode, 'domestic'), row.stateCode);
+    }
+  });
+});
+
+describe('brazil reference platform fee tiers', () => {
+  const reference = buildBrazilReferenceSnapshot('2026-12-03', '2026-12-04T12:00:00.000Z');
+  const byChannel = new Map(reference.taxAndFees.platformFees.map(row => [row.channel, row]));
+
+  it('models Shopee price bands and derives the legacy ranges', () => {
+    const shopee = byChannel.get('shopee_br');
+    assert.ok(shopee);
+    assert.deepEqual(shopee.tiers?.map(tier => [tier.tierKey, tier.minPriceBrl, tier.maxPriceBrl, tier.commissionPct, tier.fixedFeeBrl]), [
+      ['shopee_lt_80', 0, 80, 20, 4.5],
+      ['shopee_80_to_99_99', 80, 100, 14, 16],
+      ['shopee_100_to_199_99', 100, 200, 14, 20],
+      ['shopee_gte_200', 200, null, 14, 26],
+    ]);
+    assert.deepEqual(shopee.commissionPctRange, [14, 20]);
+    assert.deepEqual(shopee.fixedPerItemFeeBrlRange, [4.5, 26]);
+    assert.deepEqual(shopee.priceCliffs?.map(cliff => [cliff.thresholdBrl, cliff.kind, cliff.recommendedBelowBrl]), [
+      [80, 'fee_tier_jump', 79.9],
+      [100, 'fee_tier_jump', 99.9],
+      [200, 'fee_tier_jump', 199.9],
+    ]);
+    assert.equal(shopee.requiresLocalCnpj, false);
+    assert.equal(shopee.supportsAffiliate, false);
+  });
+
+  it('models TikTok tiers and the non-refundable shipping program', () => {
+    const tiktok = byChannel.get('tiktok_shop_br');
+    assert.ok(tiktok);
+    assert.deepEqual(tiktok.tiers?.map(tier => [tier.tierKey, tier.minPriceBrl, tier.maxPriceBrl, tier.commissionPct, tier.fixedFeeBrl]), [
+      ['tiktok_lt_50', 0, 50, 10, 4],
+      ['tiktok_gte_50', 50, null, 6, 6],
+    ]);
+    assert.deepEqual(tiktok.commissionPctRange, [6, 10]);
+    assert.deepEqual(tiktok.fixedPerItemFeeBrlRange, [4, 6]);
+    assert.deepEqual(tiktok.shippingFeeProgram, {
+      enabledByDefault: true,
+      ratePct: 6,
+      capBrl: 50,
+      refundableOnReturn: false,
+      labelZh: 'Shipping Fee Program (6%，封顶 R$50，退货不退)',
+      labelPt: 'Programa de Frete (6%, teto R$50, não reembolsável)',
+    });
+    assert.equal(tiktok.requiresLocalCnpj, true);
+    assert.equal(tiktok.supportsAffiliate, true);
+  });
+
+  it('models Mercado Livre plans, the R$79 shipping cliff, and the legacy ranges', () => {
+    const ml = byChannel.get('mercadolivre');
+    assert.ok(ml);
+    const classicoFull = ml.tiers?.find(tier => tier.tierKey === 'mercadolivre_classico_full');
+    const premiumFull = ml.tiers?.find(tier => tier.tierKey === 'mercadolivre_premium_full');
+    const classicoFlex = ml.tiers?.find(tier => tier.tierKey === 'mercadolivre_classico_flex_low');
+    const premiumFlex = ml.tiers?.find(tier => tier.tierKey === 'mercadolivre_premium_flex_low');
+    assert.equal(classicoFull?.commissionPct, 12);
+    assert.deepEqual(classicoFull?.commissionPctRange, [10, 14]);
+    assert.deepEqual(classicoFull?.fulfillmentTypes, ['full', 'coleta', 'agencia']);
+    assert.equal(premiumFull?.commissionPct, 17);
+    assert.deepEqual(premiumFull?.commissionPctRange, [15, 19]);
+    assert.equal(classicoFlex?.fixedFeeBrl, 6.75);
+    assert.deepEqual(classicoFlex?.fulfillmentTypes, ['flex', 'self']);
+    assert.equal(premiumFlex?.fixedFeeBrl, 6.75);
+    assert.deepEqual(ml.commissionPctRange, [10, 19]);
+    assert.deepEqual(ml.fixedPerItemFeeBrlRange, [0, 6.75]);
+    assert.equal(ml.freeShippingCliffBrl, 79);
+    assert.deepEqual(ml.priceCliffs?.map(cliff => [cliff.cliffKey, cliff.thresholdBrl, cliff.kind, cliff.recommendedBelowBrl]), [
+      ['ml_free_shipping_79', 79, 'free_shipping_mandatory', 78.9],
+    ]);
+    assert.equal(ml.requiresLocalCnpj, true);
+  });
+
+  it('models Amazon plans and derives the legacy ranges', () => {
+    const amazon = byChannel.get('amazon_br');
+    assert.ok(amazon);
+    assert.deepEqual(amazon.tiers?.map(tier => [tier.tierKey, tier.commissionPct, tier.fixedFeeBrl, tier.planType]), [
+      ['amazon_professional', 14, 0, 'professional'],
+      ['amazon_individual', 14, 2, 'individual'],
+    ]);
+    assert.deepEqual(amazon.commissionPctRange, [10, 15]);
+    assert.deepEqual(amazon.fixedPerItemFeeBrlRange, [0, 2]);
+    assert.equal(amazon.requiresLocalCnpj, true);
+  });
+
+  it('adds tax benchmarks for vet spread, imported ICMS, and lucro presumido', () => {
+    assert.equal(reference.taxAndFees.vetSpreadPct, 2);
+    assert.equal(reference.taxAndFees.localCnpj.importedInterstateIcmsPct, 4);
+    assert.deepEqual(reference.taxAndFees.localCnpj.lucroPresumidoRef, { pisCofinsPct: 3.65, irpjCsllEffectivePct: 2.28 });
+  });
+});
+
+describe('brazil reference prep lead time presets', () => {
+  const reference = buildBrazilReferenceSnapshot('2026-12-03', '2026-12-04T12:00:00.000Z');
+
+  it('exposes the 80/15/7 day presets with additive segments', () => {
+    assert.equal(PREP_LEAD_TIME_PRESETS.length, 3);
+    const sea = PREP_LEAD_TIME_PRESETS.find(preset => preset.presetKey === 'sea_80d');
+    assert.ok(sea);
+    assert.equal(sea.totalDays, 80);
+    assert.deepEqual(sea.segments.map(segment => [segment.key, segment.days]), [
+      ['factory', 15],
+      ['sea_freight', 40],
+      ['customs', 15],
+      ['warehouse_inbound', 10],
+    ]);
+    assert.equal(sea.segments.reduce((sum, segment) => sum + segment.days, 0), 80);
+    assert.equal(PREP_LEAD_TIME_PRESETS.find(preset => preset.presetKey === 'air_15d')?.totalDays, 15);
+    assert.equal(PREP_LEAD_TIME_PRESETS.find(preset => preset.presetKey === 'local_7d')?.totalDays, 7);
+    assert.equal(reference.defaultPrepLeadDays, 80);
+    assert.deepEqual(reference.prepLeadTimePresets?.map(preset => preset.presetKey), ['sea_80d', 'air_15d', 'local_7d']);
+  });
+
+  it('derives 80-day cutoffs and per-preset cutoffs for each retail date', () => {
+    const blackFriday = reference.retailCalendar.find(row => row.key === 'black_friday');
+    assert.ok(blackFriday);
+    assert.equal(blackFriday.seaFreightPrepCutoffDays, 80);
+    assert.equal(blackFriday.seaFreightPrepCutoffDate, '2026-09-08');
+    assert.equal(blackFriday.nextDate, '2027-11-26');
+    assert.equal(blackFriday.nextSeaFreightPrepCutoffDate, '2027-09-07');
+    assert.deepEqual(blackFriday.cutoffByPreset, {
+      sea_80d: { date2026: '2026-09-08', nextDate: '2027-09-07', totalDays: 80 },
+      air_15d: { date2026: '2026-11-12', nextDate: '2027-11-11', totalDays: 15 },
+      local_7d: { date2026: '2026-11-20', nextDate: '2027-11-19', totalDays: 7 },
+    });
+    assert.deepEqual(blackFriday.prepSegments?.map(segment => segment.days), [15, 40, 15, 10]);
+    assert.ok(blackFriday.prepReminderZh.includes('80'));
+
+    const christmas = reference.retailCalendar.find(row => row.key === 'christmas');
+    assert.equal(christmas?.seaFreightPrepCutoffDate, '2026-10-06');
+  });
+});
+
+describe('cny brl cross-rate resolution', () => {
+  const usdBrl = [{ period: '2026-12-03', value: 5.6065, source: 'bcb_macro' }];
+
+  it('derives the valid 2026-12-03 rate from USD/BRL and USD/CNY', () => {
+    const result = resolveCnyBrlCrossRate({
+      usdBrlSeries: usdBrl,
+      usdCnySeries: [{ period: '2026-12-03', value: 6.6587, source: 'bcb_macro' }],
+    });
+    assert.equal(result.cnyBrlEstimate, 0.841981);
+    assert.equal(result.cnyBrlDate, '2026-12-03');
+    assert.equal(result.cnyBrlSource, 'bcb_cross_rate');
+    assert.equal(result.cnyBrlStatus, 'ok');
+    assert.equal(result.cnyBrlWarning, null);
+    assert.equal(result.impliedUsdCny, 6.6587);
+    assert.equal(result.fxDateGapDays, 0);
+  });
+
+  it('prefers an exact date and otherwise the closest observation within three days', () => {
+    const usdCnySeries = [
+      { period: '2026-11-20', value: 7.1 },
+      { period: '2026-12-02', value: 6.66 },
+      { period: '2026-12-06', value: 6.7 },
+    ];
+    const closest = resolveCnyBrlCrossRate({ usdBrlSeries: usdBrl, usdCnySeries });
+    assert.equal(closest.cnyBrlEstimate, 0.841817);
+    assert.equal(closest.cnyBrlDate, '2026-12-02');
+    assert.equal(closest.fxDateGapDays, 1);
+    assert.equal(closest.cnyBrlStatus, 'ok');
+
+    const exact = resolveCnyBrlCrossRate({
+      usdBrlSeries: usdBrl,
+      usdCnySeries: [...usdCnySeries, { period: '2026-12-03', value: 6.6587 }],
+    });
+    assert.equal(exact.cnyBrlEstimate, 0.841981);
+    assert.equal(exact.cnyBrlDate, '2026-12-03');
+    assert.equal(exact.fxDateGapDays, 0);
+  });
+
+  it('degrades a lag of more than three days and a mismatch of more than seven days', () => {
+    const lag = resolveCnyBrlCrossRate({
+      usdBrlSeries: [{ period: '2026-12-10', value: 5.6065 }],
+      usdCnySeries: [{ period: '2026-12-05', value: 6.6587 }],
+    });
+    assert.equal(lag.fxDateGapDays, 5);
+    assert.equal(lag.cnyBrlStatus, 'degraded');
+    assert.equal(lag.cnyBrlWarning, 'cny_brl_date_lag');
+    assert.equal(lag.cnyBrlEstimate, 0.841981);
+
+    const mismatch = resolveCnyBrlCrossRate({
+      usdBrlSeries: [{ period: '2026-12-15', value: 5.6065 }],
+      usdCnySeries: [{ period: '2026-12-05', value: 6.6587 }],
+    });
+    assert.equal(mismatch.fxDateGapDays, 10);
+    assert.equal(mismatch.cnyBrlStatus, 'degraded');
+    assert.equal(mismatch.cnyBrlWarning, 'cny_brl_date_mismatch');
+  });
+
+  it('falls back to the same-source ECB cross when the FX dates diverge', () => {
+    const result = resolveCnyBrlCrossRate({
+      usdBrlSeries: [{ period: '2026-12-10', value: 5.6065 }],
+      usdCnySeries: [{ period: '2026-12-01', value: 6.6587, extra: { brlRate: 5.5 } }],
+    });
+    assert.equal(result.fxDateGapDays, 9);
+    assert.equal(result.cnyBrlEstimate, 0.825987);
+    assert.equal(result.cnyBrlSource, 'frankfurter_ecb_fallback');
+    assert.equal(result.cnyBrlStatus, 'degraded');
+    assert.equal(result.cnyBrlWarning, 'cny_brl_date_mismatch_fallback');
+  });
+
+  it('degrades moderate source divergence and rejects extreme divergence', () => {
+    const divergent = resolveCnyBrlCrossRate({
+      usdBrlSeries: usdBrl,
+      usdCnySeries: [{ period: '2026-12-03', value: 6.6587, extra: { brlRate: 5.046 } }],
+    });
+    assert.equal(divergent.cnyBrlStatus, 'degraded');
+    assert.equal(divergent.cnyBrlWarning, 'cny_brl_source_divergence');
+    assert.equal(divergent.cnyBrlEstimate, 0.841981);
+
+    const extreme = resolveCnyBrlCrossRate({
+      usdBrlSeries: usdBrl,
+      usdCnySeries: [{ period: '2026-12-03', value: 6.6587, extra: { brlRate: 4.4 } }],
+    });
+    assert.equal(extreme.cnyBrlEstimate, null);
+    assert.equal(extreme.cnyBrlStatus, 'invalid');
+    assert.equal(extreme.cnyBrlWarning, 'cny_brl_source_divergence_extreme');
+  });
+
+  it('rejects an implied USD/CNY outside the plausible band', () => {
+    const result = resolveCnyBrlCrossRate({
+      usdBrlSeries: usdBrl,
+      usdCnySeries: [{ period: '2026-12-03', value: 0.9 }],
+    });
+    assert.equal(result.cnyBrlEstimate, null);
+    assert.equal(result.cnyBrlStatus, 'invalid');
+    assert.equal(result.cnyBrlWarning, 'cny_brl_implied_usd_cny_out_of_range');
+    assert.equal(result.impliedUsdCny, 0.9);
+  });
+
+  it('trusts a direct CNY/BRL quote only when its implied USD/CNY is plausible', () => {
+    const direct = resolveCnyBrlCrossRate({
+      usdBrlSeries: usdBrl,
+      usdCnySeries: [],
+      directCnySeries: [{ period: '2026-12-03', value: 0.8419813, source: 'bcb_macro' }],
+    });
+    assert.equal(direct.cnyBrlEstimate, 0.8419813);
+    assert.equal(direct.cnyBrlStatus, 'ok');
+    assert.equal(direct.impliedUsdCny, 6.6587);
+    assert.equal(direct.cnyBrlSource, 'bcb_macro');
+
+    const corrupt = resolveCnyBrlCrossRate({
+      usdBrlSeries: usdBrl,
+      usdCnySeries: [],
+      directCnySeries: [{ period: '2026-12-03', value: 0.2, source: 'bcb_macro' }],
+    });
+    assert.equal(corrupt.cnyBrlEstimate, null);
+    assert.equal(corrupt.cnyBrlStatus, 'invalid');
+    assert.equal(corrupt.cnyBrlWarning, 'cny_brl_implied_usd_cny_out_of_range');
+  });
+
+  it('reports missing series as degraded rather than fabricating a rate', () => {
+    const result = resolveCnyBrlCrossRate({ usdBrlSeries: [], usdCnySeries: [], directCnySeries: [] });
+    assert.equal(result.cnyBrlEstimate, null);
+    assert.equal(result.cnyBrlStatus, 'degraded');
+    assert.equal(result.cnyBrlWarning, 'cny_brl_series_missing');
+  });
+});
+
+describe('publish fx gate and briefing degradation', () => {
+  it('rejects a corrupted cnyBrlEstimate in validatePublicBundle', async () => {
+    const store = createPopulatedStore();
+    const outDir = mkdtempSync(path.join(os.tmpdir(), 'rockmount-intel-export-'));
+    try {
+      const result = await exportPublicSnapshot(store, { outDir, editionDate: '2026-12-03', now: () => new Date('2026-12-04T12:00:00Z'), dryRun: true });
+      const corrupted = JSON.parse(JSON.stringify(result.bundle)) as PublicSnapshotBundle;
+
+      corrupted.macro.latest.cnyBrlEstimate = 0.2;
+      assert.ok(validatePublicBundle(corrupted).violations.some(violation => violation.code === 'fx_cross_rate_implausible'));
+
+      corrupted.macro.latest.cnyBrlEstimate = 2.5;
+      assert.ok(validatePublicBundle(corrupted).violations.some(violation => violation.code === 'fx_cross_rate_implausible'));
+
+      corrupted.macro.latest.cnyBrlEstimate = null;
+      corrupted.macro.latest.cnyBrlStatus = 'invalid';
+      corrupted.macro.latest.cnyBrlWarning = 'cny_brl_source_divergence_extreme';
+      const invalidStatus = validatePublicBundle(corrupted);
+      assert.ok(invalidStatus.violations.some(violation => violation.code === 'fx_cross_rate_invalid' && violation.detail === 'cny_brl_source_divergence_extreme'));
+    } finally {
+      store.close();
+    }
+  });
+
+  it('blocks the exporter instead of publishing an implausible USD/CNY input', async () => {
+    const store = createPopulatedStore();
+    store.upsertMacroSeries([
+      { source: 'bcb_macro', seriesKey: 'usd_cny', period: '2026-12-03', value: 0.9, unit: 'CNY_per_USD' },
+    ], 1_001);
+    const outDir = mkdtempSync(path.join(os.tmpdir(), 'rockmount-intel-export-'));
+    try {
+      const pack = buildBriefingEvidencePack(store, '2026-12-03');
+      assert.equal(pack.cnyBrlStatus, 'invalid');
+      const briefing = generateDeterministicBriefing(pack, { now: () => new Date('2026-12-04T12:00:00Z') });
+      assert.equal(briefing.factGatePassed, true);
+      assert.ok(briefing.riskNotes.some(note => note.includes('未通过交叉校验')));
+      await assert.rejects(
+        () => exportPublicSnapshot(store, { outDir, editionDate: '2026-12-03', now: () => new Date('2026-12-04T12:00:00Z'), dryRun: true }),
+        (error: unknown) => error instanceof Error && error.message.includes('fx_cross_rate_invalid'),
+      );
+    } finally {
+      store.close();
+    }
+  });
+
+  it('blocks the exporter when BCB and ECB crosses diverge beyond the extreme bound', async () => {
+    const store = createPopulatedStore();
+    store.upsertMacroSeries([
+      { source: 'bcb_macro', seriesKey: 'usd_cny', period: '2026-12-03', value: 6.6587, unit: 'CNY_per_USD', extra: { brlRate: 4.4 } },
+    ], 1_001);
+    const outDir = mkdtempSync(path.join(os.tmpdir(), 'rockmount-intel-export-'));
+    try {
+      await assert.rejects(
+        () => exportPublicSnapshot(store, { outDir, editionDate: '2026-12-03', now: () => new Date('2026-12-04T12:00:00Z'), dryRun: true }),
+        (error: unknown) => error instanceof Error && error.message.includes('fx_cross_rate_invalid'),
+      );
+    } finally {
+      store.close();
+    }
+  });
+
+  it('adds a grounded risk note for degraded and invalid crosses without numbers', () => {
+    const facts = [fact('F01', 5.6065, 'BRL', '5.61')];
+    const degraded = generateDeterministicBriefing({ ...evidence(facts), cnyBrlStatus: 'degraded', cnyBrlWarning: 'cny_brl_date_lag' }, { now: () => new Date('2026-12-04T12:00:00Z') });
+    assert.equal(degraded.factGatePassed, true);
+    assert.ok(degraded.riskNotes.some(note => note.includes('交叉推算')));
+
+    const invalid = generateDeterministicBriefing({ ...evidence(facts), cnyBrlStatus: 'invalid', cnyBrlWarning: 'cny_brl_source_divergence_extreme' }, { now: () => new Date('2026-12-04T12:00:00Z') });
+    assert.equal(invalid.factGatePassed, true);
+    assert.ok(invalid.riskNotes.some(note => note.includes('未通过交叉校验')));
+
+    const missing = generateDeterministicBriefing({ ...evidence(facts), cnyBrlStatus: 'degraded', cnyBrlWarning: 'cny_brl_series_missing' }, { now: () => new Date('2026-12-04T12:00:00Z') });
+    assert.equal(missing.factGatePassed, true);
+    assert.ok(missing.riskNotes.some(note => note.includes('缺少可用')));
+  });
+});
+
+describe('publish catalog cleaning rules', () => {
+  it('drops non-commerce Google Trends rows and keeps commerce-matched ones', async () => {
+    const store = createPopulatedStore();
+    store.upsertMarketSignals([
+      { source: 'google_trends_br', signalType: 'rising_query', signalKey: 'rq:serum-gt', snapshotDate: '2026-12-03', title: 'serum facial', category: 'beauty', score: 85, volume: 4_000, url: 'https://trends.google.com/trends/explore?q=serum' },
+    ], '2026-12-03', 1_001);
+    const outDir = mkdtempSync(path.join(os.tmpdir(), 'rockmount-intel-export-'));
+    try {
+      const result = await exportPublicSnapshot(store, { outDir, editionDate: '2026-12-03', now: () => new Date('2026-12-04T12:00:00Z'), dryRun: true });
+      const queries = result.bundle.catalog.risingQueries;
+      assert.equal(queries.some(query => query.term === 'flamengo ao vivo'), false);
+      assert.equal(queries.some(query => query.source === 'google_trends_br' && query.term === 'serum facial' && query.queryKind === 'commerce'), true);
+      assert.deepEqual(result.bundle.catalog.risingQueryCounts, { commerce: 2, generalTrend: 0, total: 2, filteredGeneralTrend: 1 });
+    } finally {
+      store.close();
+    }
+  });
+
+  it('caps viral videos at two per canonical product bucket', async () => {
+    const store = createPopulatedStore();
+    const copies = [700, 100, 900, 300, 500];
+    store.upsertMarketSignals(copies.map((plays, index) => ({
+      source: 'fastmoss',
+      signalType: 'top_ad_hook',
+      signalKey: `video:x${index + 1}`,
+      snapshotDate: '2026-12-03',
+      title: 'kit serum facial completo',
+      category: 'facial care',
+      score: 50,
+      volume: plays,
+      url: `https://www.fastmoss.com/pt/media-source/videoDetail/x${index + 1}`,
+      extra: { kind: 'rising_video' },
+    })), '2026-12-03', 1_001);
+    const outDir = mkdtempSync(path.join(os.tmpdir(), 'rockmount-intel-export-'));
+    try {
+      const result = await exportPublicSnapshot(store, { outDir, editionDate: '2026-12-03', now: () => new Date('2026-12-04T12:00:00Z'), dryRun: true });
+      const bucket = result.bundle.catalog.viralVideos.filter(video => video.title === 'kit serum facial completo');
+      assert.deepEqual(bucket.map(video => video.videoKey), ['video:x3', 'video:x1']);
+      assert.deepEqual(bucket.map(video => video.plays), [900, 700]);
+      assert.equal(result.bundle.catalog.viralVideos.some(video => ['video:x2', 'video:x4', 'video:x5'].includes(video.videoKey)), false);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('orders shops by momentum before GMV and sold count', async () => {
+    const store = createPopulatedStore();
+    store.upsertMarketSignals([
+      { source: 'fastmoss', signalType: 'top_ad_hook', signalKey: 'shop:s2', snapshotDate: '2026-12-03', title: 'Shop Two', category: 'facial care', score: 90_000, volume: 900, url: 'https://www.fastmoss.com/pt/shop-marketing/detail/s2', extra: { kind: 'top_shop', rank: 2, soldCountShow: '900' } },
+      { source: 'fastmoss', signalType: 'top_ad_hook', signalKey: 'shop:s3', snapshotDate: '2026-12-03', title: 'Shop Three', category: 'facial care', score: 300_000, volume: 100, url: 'https://www.fastmoss.com/pt/shop-marketing/detail/s3', extra: { kind: 'top_shop', rank: 3, soldCountShow: '100' } },
+    ], '2026-12-03', 1_001);
+    store.upsertFactors([
+      { entityType: 'shop', entityKey: 'shop:s2', entityLabel: 'Shop Two', factorName: 'F_shop_momentum', snapshotDate: '2026-12-03', rawValue: 9.5, zscore: 1, rankPct: 99, sampleSize: 1 },
+      { entityType: 'shop', entityKey: 'shop:s3', entityLabel: 'Shop Three', factorName: 'F_shop_momentum', snapshotDate: '2026-12-03', rawValue: 2.1, zscore: -1, rankPct: 10, sampleSize: 1 },
+    ], '2026-12-03', 1_001);
+    const outDir = mkdtempSync(path.join(os.tmpdir(), 'rockmount-intel-export-'));
+    try {
+      const result = await exportPublicSnapshot(store, { outDir, editionDate: '2026-12-03', now: () => new Date('2026-12-04T12:00:00Z'), dryRun: true });
+      const shops = Object.values(result.bundle.catalog.shops);
+      assert.deepEqual(shops.map(shop => shop.shopKey), ['shop:s2', 'shop:s1', 'shop:s3']);
+      for (let index = 1; index < shops.length; index++) {
+        const previous = shops[index - 1]?.momentumScore ?? null;
+        const current = shops[index]?.momentumScore ?? null;
+        assert.ok((previous ?? Number.NEGATIVE_INFINITY) >= (current ?? Number.NEGATIVE_INFINITY));
+      }
+    } finally {
+      store.close();
+    }
+  });
+
+  it('deduplicates creators by handle and assigns unique sequential ranks', async () => {
+    const store = createPopulatedStore();
+    store.upsertMarketSignals([
+      { source: 'fastmoss', signalType: 'top_ad_hook', signalKey: 'creator:c4', snapshotDate: '2026-12-03', title: 'Creator Four', category: 'facial care', score: 60_000, volume: 500, url: 'https://www.fastmoss.com/pt/influencer/detail/c4', extra: { kind: 'top_creator', rank: 1, followerCountShow: '50K', soldCountShow: '200', uniqueId: '@CreatorOne' } },
+      { source: 'fastmoss', signalType: 'top_ad_hook', signalKey: 'creator:c5', snapshotDate: '2026-12-03', title: 'Creator Five', category: 'facial care', score: 50_000, volume: 400, url: 'https://www.fastmoss.com/pt/influencer/detail/c5', extra: { kind: 'top_creator', rank: 1, followerCountShow: '40K', soldCountShow: '150', uniqueId: '@CreatorFive' } },
+    ], '2026-12-03', 1_001);
+    const outDir = mkdtempSync(path.join(os.tmpdir(), 'rockmount-intel-export-'));
+    try {
+      const result = await exportPublicSnapshot(store, { outDir, editionDate: '2026-12-03', now: () => new Date('2026-12-04T12:00:00Z'), dryRun: true });
+      const creators = result.bundle.catalog.creators;
+      assert.equal(creators['creator:c4'], undefined);
+      assert.equal(creators['creator:c5']?.creatorHandle, 'creatorfive');
+      const rows = Object.values(creators);
+      assert.deepEqual(rows.map(creator => creator.creatorKey), ['creator:c1', 'creator:c2', 'creator:c3', 'creator:c5']);
+      assert.deepEqual(rows.map(creator => creator.rank), [1, 2, 3, 4]);
+      assert.equal(new Set(rows.map(creator => creator.rank)).size, rows.length);
+    } finally {
+      store.close();
+    }
   });
 });

@@ -9,6 +9,7 @@ import { opportunityBoard, topFactors, type MarketFactorRow } from '../query.ts'
 import { normalizeName, saoPauloDate, type EntityAliasInput } from '../types.ts';
 import { buildBrazilReferenceSnapshot } from './brazil-reference.ts';
 import { buildBriefingEvidencePack, generateDeterministicBriefing, generateLlmBriefing, type LlmBriefingOptions } from './briefing.ts';
+import { resolveCnyBrlCrossRate } from './fx-cross.ts';
 import {
   PUBLIC_DATA_FILES,
   PUBLIC_SCHEMA_VERSION,
@@ -389,9 +390,11 @@ function buildMacroSnapshot(store: MarketIntelStore, editionDate: string, genera
   const usdPoints = macroPoints(usdSeries);
   const chinaPoints = comexPoints(chinaSeries);
   const chinaLatest = chinaPoints.at(-1) ?? null;
-  const directCny = latestMacro(grouped.get('cny_brl')) ?? latestMacro(grouped.get('cny_brl_estimate'));
-  const usdCny = latestMacro(grouped.get('usd_cny'));
-  const cnyBrlEstimate = directCny?.value ?? (usdLatest && usdCny && usdCny.value !== 0 ? round6(usdLatest.value / usdCny.value) : null);
+  const cnyCross = resolveCnyBrlCrossRate({
+    usdBrlSeries: usdSeries ?? [],
+    usdCnySeries: grouped.get('usd_cny') ?? [],
+    directCnySeries: [...(grouped.get('cny_brl') ?? []), ...(grouped.get('cny_brl_estimate') ?? [])],
+  });
 
   const ncmImports: ComexNcmSeries[] = [...grouped.entries()]
     .filter(([seriesKey]) => seriesKey.startsWith('comex_import_usd_ncm_'))
@@ -414,7 +417,13 @@ function buildMacroSnapshot(store: MarketIntelStore, editionDate: string, genera
       usdBrl: usdLatest?.value ?? null,
       usdBrlDate: usdLatest?.period ?? null,
       usdBrlDeltaPct: usdPoints.length > 1 ? pctChange(usdPoints, usdPoints.length - 1) : null,
-      cnyBrlEstimate,
+      cnyBrlEstimate: cnyCross.cnyBrlEstimate,
+      cnyBrlDate: cnyCross.cnyBrlDate,
+      cnyBrlSource: cnyCross.cnyBrlSource,
+      cnyBrlStatus: cnyCross.cnyBrlStatus,
+      cnyBrlWarning: cnyCross.cnyBrlWarning,
+      impliedUsdCny: cnyCross.impliedUsdCny,
+      fxDateGapDays: cnyCross.fxDateGapDays,
       selicPct: latestMacro(selicSeries)?.value ?? null,
       selicDate: latestMacro(selicSeries)?.period ?? null,
       ipcaMonthlyPct: latestMacro(ipcaSeries)?.value ?? null,
@@ -869,15 +878,28 @@ function creatorHandle(extra: Record<string, unknown>): string | null {
   return normalized || null;
 }
 
+function compareNullableDesc(a: number | null, b: number | null): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return b - a;
+}
+
+function compareNullableAsc(a: number | null, b: number | null): number {
+  if (a === b) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return a - b;
+}
+
 function buildCreators(store: MarketIntelStore): Record<string, CatalogCreator> {
   const factors = factorMap(store, 'F_creator_efficiency');
   const creatorSignals = latestSignals(store, "source = 'fastmoss' AND signal_key LIKE 'creator:%'", 200);
-  const out: Record<string, CatalogCreator> = {};
-  for (const signal of creatorSignals.sort((a, b) => a.signalKey.localeCompare(b.signalKey))) {
+  const candidates: CatalogCreator[] = creatorSignals.map(signal => {
     const factor = factors.get(signal.signalKey);
     const followers = compactNumber(signal.extra['followerCountShow']);
     const soldCount = creatorSoldCount(signal, followers);
-    out[signal.signalKey] = {
+    return {
       creatorKey: signal.signalKey,
       creatorHandle: creatorHandle(signal.extra),
       name: signal.title,
@@ -891,6 +913,21 @@ function buildCreators(store: MarketIntelStore): Record<string, CatalogCreator> 
       url: signal.url,
       snapshotDate: signal.snapshotDate,
     };
+  });
+  candidates.sort((a, b) =>
+    compareNullableDesc(a.efficiencyScore, b.efficiencyScore)
+    || compareNullableDesc(a.gmv, b.gmv)
+    || compareNullableDesc(a.soldCount, b.soldCount)
+    || compareNullableDesc(a.followers, b.followers)
+    || a.creatorKey.localeCompare(b.creatorKey));
+
+  const out: Record<string, CatalogCreator> = {};
+  const seenHandles = new Set<string>();
+  for (const creator of candidates) {
+    const dedupeKey = creator.creatorHandle?.trim().toLowerCase() || creator.creatorKey;
+    if (seenHandles.has(dedupeKey)) continue;
+    seenHandles.add(dedupeKey);
+    out[creator.creatorKey] = { ...creator, rank: seenHandles.size };
   }
   return out;
 }
@@ -898,10 +935,9 @@ function buildCreators(store: MarketIntelStore): Record<string, CatalogCreator> 
 function buildShops(store: MarketIntelStore): Record<string, CatalogShop> {
   const factors = factorMap(store, 'F_shop_momentum');
   const shopSignals = latestSignals(store, "source = 'fastmoss' AND signal_key LIKE 'shop:%'", 200);
-  const out: Record<string, CatalogShop> = {};
-  for (const signal of shopSignals.sort((a, b) => a.signalKey.localeCompare(b.signalKey))) {
+  const candidates: CatalogShop[] = shopSignals.map(signal => {
     const factor = factors.get(signal.signalKey);
-    out[signal.signalKey] = {
+    return {
       shopKey: signal.signalKey,
       name: signal.title,
       category: signal.category,
@@ -914,6 +950,51 @@ function buildShops(store: MarketIntelStore): Record<string, CatalogShop> {
       url: signal.url,
       snapshotDate: signal.snapshotDate,
     };
+  });
+  candidates.sort((a, b) =>
+    compareNullableDesc(a.momentumScore, b.momentumScore)
+    || compareNullableDesc(a.gmv, b.gmv)
+    || compareNullableDesc(a.soldCount, b.soldCount)
+    || compareNullableAsc(a.rank, b.rank)
+    || a.shopKey.localeCompare(b.shopKey));
+
+  const out: Record<string, CatalogShop> = {};
+  for (const shop of candidates) out[shop.shopKey] = shop;
+  return out;
+}
+
+function normalizeVideoText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/#\S+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function viralProductBucket(video: ViralVideoSignal): string {
+  if (video.productKey) return video.productKey;
+  const tokens = normalizeVideoText(video.productTitle ?? video.title)
+    .split(/\s+/)
+    .filter(token => token.length >= 2)
+    .slice(0, 4);
+  return tokens.length ? `title:${tokens.join(' ')}` : video.videoKey;
+}
+
+function dedupeViralVideos(candidates: readonly ViralVideoSignal[]): ViralVideoSignal[] {
+  const sorted = [...candidates].sort((a, b) =>
+    (b.plays ?? -1) - (a.plays ?? -1)
+    || (b.likes ?? -1) - (a.likes ?? -1)
+    || a.videoKey.localeCompare(b.videoKey));
+  const out: ViralVideoSignal[] = [];
+  const bucketCounts = new Map<string, number>();
+  for (const video of sorted) {
+    const bucket = viralProductBucket(video);
+    const count = bucketCounts.get(bucket) ?? 0;
+    if (count >= 2) continue;
+    bucketCounts.set(bucket, count + 1);
+    out.push(video);
   }
   return out;
 }
@@ -927,7 +1008,7 @@ function buildCatalogSnapshot(store: MarketIntelStore, editionDate: string, gene
     "signal_type = 'rising_query' AND source IN ('mercadolivre', 'google_trends_br', 'shopee_br')",
     500,
   );
-  const risingQueries: RisingQuery[] = risingSignalRows.map(signal => {
+  const rankedRisingQueries: RisingQuery[] = risingSignalRows.map(signal => {
     const commerceConcept = primaryConceptKey(aliases, `${signal.title} ${signal.category ?? ''}`, null);
     const queryKind: RisingQueryKind = signal.source === 'mercadolivre' || signal.source === 'shopee_br' || commerceConcept !== null
       ? 'commerce'
@@ -945,11 +1026,15 @@ function buildCatalogSnapshot(store: MarketIntelStore, editionDate: string, gene
   }).sort((a, b) => {
     const kindOrder = (a.queryKind === 'commerce' ? 0 : 1) - (b.queryKind === 'commerce' ? 0 : 1);
     return kindOrder || (b.score ?? -999999999) - (a.score ?? -999999999) || a.term.localeCompare(b.term);
-  }).slice(0, 150);
+  });
+  const isFilteredGeneralTrend = (row: RisingQuery): boolean => row.source === 'google_trends_br' && row.queryKind !== 'commerce';
+  const filteredGeneralTrend = rankedRisingQueries.filter(isFilteredGeneralTrend).length;
+  const risingQueries = rankedRisingQueries.filter(row => !isFilteredGeneralTrend(row)).slice(0, 150);
   const risingQueryCounts = {
     commerce: risingQueries.filter(row => row.queryKind === 'commerce').length,
-    generalTrend: risingQueries.filter(row => row.queryKind === 'general_trend').length,
+    generalTrend: 0,
     total: risingQueries.length,
+    filteredGeneralTrend,
   };
 
   const productByVideoId = new Map<string, ProductRow>();
@@ -957,7 +1042,7 @@ function buildCatalogSnapshot(store: MarketIntelStore, editionDate: string, gene
     const videoId = nullableText(product.extra['videoId']);
     if (videoId) productByVideoId.set(videoId, product);
   }
-  const viralVideos: ViralVideoSignal[] = latestSignals(store, "source = 'fastmoss' AND signal_key LIKE 'video:%'", 100)
+  const viralCandidates: ViralVideoSignal[] = latestSignals(store, "source = 'fastmoss' AND signal_key LIKE 'video:%'", 100)
     .map(signal => {
       const videoId = signal.signalKey.replace(/^video:/, '');
       const product = productByVideoId.get(videoId);
@@ -979,6 +1064,7 @@ function buildCatalogSnapshot(store: MarketIntelStore, editionDate: string, gene
         snapshotDate: signal.snapshotDate,
       };
     });
+  const viralVideos = dedupeViralVideos(viralCandidates);
 
   const anvisaSamples: AnvisaSample[] = rows(store.db
     .prepare(

@@ -1,10 +1,29 @@
 import type {
+  BrazilPlatformFeeBenchmark,
   BrazilReferenceSnapshot,
   BrazilRetailCalendarEntry,
   BrazilStateFreightReferenceRow,
+  BrazilUfCode,
+  GoodsOrigin,
+  PlatformFeeTier,
+  PrepLeadTimePreset,
+  PrepLeadTimePresetKey,
+  PrepLeadTimeSegment,
 } from './contract.ts';
 
 const AS_OF = '2026-12-04';
+const DEFAULT_SEA_PREP_DAYS = 80;
+
+export const BRAZIL_UF_CODES = [
+  'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO',
+  'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI',
+  'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO',
+] as const;
+
+/** Sul/Sudeste states whose domestic sales use the 12% interstate ICMS rate; ES follows the 7% rule. */
+const SOUTH_SOUTHEAST_EXCLUDING_ES: ReadonlySet<BrazilUfCode> = new Set([
+  'SP', 'RJ', 'MG', 'PR', 'SC', 'RS',
+]);
 
 function subtractDays(isoDate: string, days: number): string {
   const date = new Date(`${isoDate}T12:00:00.000Z`);
@@ -12,55 +31,336 @@ function subtractDays(isoDate: string, days: number): string {
   return date.toISOString().slice(0, 10);
 }
 
+interface StateFreightBaseRow extends Omit<BrazilStateFreightReferenceRow, 'stateCode' | 'interstateIcmsFromSpPct'> {
+  stateCode: BrazilUfCode;
+}
+
+const STATE_FREIGHT_BASE_ROWS: readonly StateFreightBaseRow[] = [
+  { stateCode: 'AC', stateName: 'Acre', macroRegion: 'Norte', relativeFreightMultiplier: 2.5, typicalTransitDaysMin: 8, typicalTransitDaysMax: 15, internalIcmsPct: 19 },
+  { stateCode: 'AL', stateName: 'Alagoas', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.85, typicalTransitDaysMin: 5, typicalTransitDaysMax: 9, internalIcmsPct: 20.5 },
+  { stateCode: 'AP', stateName: 'Amapá', macroRegion: 'Norte', relativeFreightMultiplier: 2.35, typicalTransitDaysMin: 8, typicalTransitDaysMax: 14, internalIcmsPct: 18 },
+  { stateCode: 'AM', stateName: 'Amazonas', macroRegion: 'Norte', relativeFreightMultiplier: 2.45, typicalTransitDaysMin: 8, typicalTransitDaysMax: 15, internalIcmsPct: 20 },
+  { stateCode: 'BA', stateName: 'Bahia', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.55, typicalTransitDaysMin: 4, typicalTransitDaysMax: 7, internalIcmsPct: 20.5 },
+  { stateCode: 'CE', stateName: 'Ceará', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.8, typicalTransitDaysMin: 5, typicalTransitDaysMax: 9, internalIcmsPct: 20 },
+  { stateCode: 'DF', stateName: 'Distrito Federal', macroRegion: 'Centro-Oeste', relativeFreightMultiplier: 1.4, typicalTransitDaysMin: 3, typicalTransitDaysMax: 6, internalIcmsPct: 20 },
+  { stateCode: 'ES', stateName: 'Espírito Santo', macroRegion: 'Sudeste', relativeFreightMultiplier: 1.25, typicalTransitDaysMin: 2, typicalTransitDaysMax: 4, internalIcmsPct: 17 },
+  { stateCode: 'GO', stateName: 'Goiás', macroRegion: 'Centro-Oeste', relativeFreightMultiplier: 1.35, typicalTransitDaysMin: 3, typicalTransitDaysMax: 6, internalIcmsPct: 19 },
+  { stateCode: 'MA', stateName: 'Maranhão', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.75, typicalTransitDaysMin: 5, typicalTransitDaysMax: 9, internalIcmsPct: 23 },
+  { stateCode: 'MT', stateName: 'Mato Grosso', macroRegion: 'Centro-Oeste', relativeFreightMultiplier: 1.45, typicalTransitDaysMin: 3, typicalTransitDaysMax: 6, internalIcmsPct: 17 },
+  { stateCode: 'MS', stateName: 'Mato Grosso do Sul', macroRegion: 'Centro-Oeste', relativeFreightMultiplier: 1.55, typicalTransitDaysMin: 4, typicalTransitDaysMax: 7, internalIcmsPct: 17 },
+  { stateCode: 'MG', stateName: 'Minas Gerais', macroRegion: 'Sudeste', relativeFreightMultiplier: 1.2, typicalTransitDaysMin: 2, typicalTransitDaysMax: 4, internalIcmsPct: 18 },
+  { stateCode: 'PA', stateName: 'Pará', macroRegion: 'Norte', relativeFreightMultiplier: 2.1, typicalTransitDaysMin: 7, typicalTransitDaysMax: 12, internalIcmsPct: 19 },
+  { stateCode: 'PB', stateName: 'Paraíba', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.9, typicalTransitDaysMin: 5, typicalTransitDaysMax: 10, internalIcmsPct: 20 },
+  { stateCode: 'PR', stateName: 'Paraná', macroRegion: 'Sul', relativeFreightMultiplier: 1.2, typicalTransitDaysMin: 2, typicalTransitDaysMax: 4, internalIcmsPct: 19.5 },
+  { stateCode: 'PE', stateName: 'Pernambuco', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.8, typicalTransitDaysMin: 5, typicalTransitDaysMax: 9, internalIcmsPct: 20.5 },
+  { stateCode: 'PI', stateName: 'Piauí', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.75, typicalTransitDaysMin: 5, typicalTransitDaysMax: 9, internalIcmsPct: 22.5 },
+  { stateCode: 'RJ', stateName: 'Rio de Janeiro', macroRegion: 'Sudeste', relativeFreightMultiplier: 1.15, typicalTransitDaysMin: 2, typicalTransitDaysMax: 3, internalIcmsPct: 20 },
+  { stateCode: 'RN', stateName: 'Rio Grande do Norte', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.9, typicalTransitDaysMin: 5, typicalTransitDaysMax: 10, internalIcmsPct: 20 },
+  { stateCode: 'RS', stateName: 'Rio Grande do Sul', macroRegion: 'Sul', relativeFreightMultiplier: 1.35, typicalTransitDaysMin: 3, typicalTransitDaysMax: 5, internalIcmsPct: 17 },
+  { stateCode: 'RO', stateName: 'Rondônia', macroRegion: 'Norte', relativeFreightMultiplier: 2.2, typicalTransitDaysMin: 6, typicalTransitDaysMax: 11, internalIcmsPct: 19.5 },
+  { stateCode: 'RR', stateName: 'Roraima', macroRegion: 'Norte', relativeFreightMultiplier: 2.6, typicalTransitDaysMin: 8, typicalTransitDaysMax: 16, internalIcmsPct: 20 },
+  { stateCode: 'SC', stateName: 'Santa Catarina', macroRegion: 'Sul', relativeFreightMultiplier: 1.3, typicalTransitDaysMin: 2, typicalTransitDaysMax: 5, internalIcmsPct: 17 },
+  { stateCode: 'SP', stateName: 'São Paulo', macroRegion: 'Sudeste', relativeFreightMultiplier: 1, typicalTransitDaysMin: 1, typicalTransitDaysMax: 2, internalIcmsPct: 18 },
+  { stateCode: 'SE', stateName: 'Sergipe', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.75, typicalTransitDaysMin: 4, typicalTransitDaysMax: 8, internalIcmsPct: 19 },
+  { stateCode: 'TO', stateName: 'Tocantins', macroRegion: 'Norte', relativeFreightMultiplier: 1.95, typicalTransitDaysMin: 5, typicalTransitDaysMax: 10, internalIcmsPct: 20 },
+];
+
+/** Destination-state modal internal ICMS rate, one entry per UF. */
+export const STATE_INTERNAL_ICMS_PCT: Record<BrazilUfCode, number> = Object.fromEntries(
+  STATE_FREIGHT_BASE_ROWS.map(row => [row.stateCode, row.internalIcmsPct]),
+) as Record<BrazilUfCode, number>;
+
+/**
+ * Remessa Conforme (RTS / Convênio ICMS 81/2023) import ICMS rate by destination UF.
+ * Source: Comsefaz table (2025-12) + PA Decreto 4.829/2025 (19% effective 2026-01-01).
+ * Distinct from internal modal ICMS (e.g., SP/RJ/MG stay at 17%, AC/SE are 20%).
+ */
+export const REMESSA_CONFORME_ICMS_PCT: Record<BrazilUfCode, number> = {
+  AC: 20,
+  AL: 20,
+  AP: 18,
+  AM: 17,
+  BA: 20,
+  CE: 20,
+  DF: 17,
+  ES: 17,
+  GO: 17,
+  MA: 17,
+  MT: 17,
+  MS: 17,
+  MG: 17,
+  PA: 19,
+  PB: 20,
+  PR: 17,
+  PE: 17,
+  PI: 20,
+  RJ: 17,
+  RN: 20,
+  RS: 17,
+  RO: 17,
+  RR: 20,
+  SC: 17,
+  SP: 17,
+  SE: 20,
+  TO: 17,
+};
+
+export function getRemessaIcmsPct(uf: BrazilUfCode): number {
+  return REMESSA_CONFORME_ICMS_PCT[uf];
+}
+
+/**
+ * Brazilian interstate ICMS rate (Resolução do Senado 22/1989 and 13/2012).
+ * Same-state operations are internal and have no interstate rate (null).
+ * Imported goods carry a flat 4%. Domestic goods from Sul/Sudeste move at 12%
+ * inside that bloc and 7% to the rest of the country; ES and the Norte,
+ * Nordeste and Centro-Oeste states sell interstate at 12%.
+ */
+export function getInterstateIcmsPct(
+  originUf: BrazilUfCode,
+  destUf: BrazilUfCode,
+  goodsOrigin: GoodsOrigin = 'domestic',
+): 4 | 7 | 12 | null {
+  if (originUf === destUf) return null;
+  if (goodsOrigin === 'imported') return 4;
+  if (!SOUTH_SOUTHEAST_EXCLUDING_ES.has(originUf)) return 12;
+  return SOUTH_SOUTHEAST_EXCLUDING_ES.has(destUf) ? 12 : 7;
+}
+
+export function getInternalIcmsPct(uf: BrazilUfCode): number {
+  return STATE_INTERNAL_ICMS_PCT[uf];
+}
+
+/** DIFAL is the positive gap between the destination internal rate and the interstate rate. */
+export function computeDifalPct(
+  originUf: BrazilUfCode,
+  destUf: BrazilUfCode,
+  goodsOrigin: GoodsOrigin = 'domestic',
+): number {
+  if (originUf === destUf) return 0;
+  const interstate = getInterstateIcmsPct(originUf, destUf, goodsOrigin);
+  if (interstate === null) return 0;
+  return Math.max(0, Math.round((getInternalIcmsPct(destUf) - interstate) * 100) / 100);
+}
+
+const STATE_FREIGHT_ROWS: BrazilStateFreightReferenceRow[] = STATE_FREIGHT_BASE_ROWS.map(row => ({
+  ...row,
+  interstateIcmsFromSpPct: getInterstateIcmsPct('SP', row.stateCode, 'domestic') as 7 | 12 | null,
+}));
+
+const SEA_80D_SEGMENTS: PrepLeadTimeSegment[] = [
+  { key: 'factory', labelZh: '工厂生产', labelPt: 'Produção na fábrica', days: 15 },
+  { key: 'sea_freight', labelZh: '海运', labelPt: 'Frete marítimo', days: 40 },
+  { key: 'customs', labelZh: '清关', labelPt: 'Desembaraço aduaneiro', days: 15 },
+  { key: 'warehouse_inbound', labelZh: '入仓上架', labelPt: 'Entrada no armazém', days: 10 },
+];
+
+export const PREP_LEAD_TIME_PRESETS: readonly PrepLeadTimePreset[] = [
+  {
+    presetKey: 'sea_80d',
+    labelZh: '海运 80 天全链路',
+    labelPt: 'Frete marítimo 80 dias',
+    totalDays: 80,
+    segments: SEA_80D_SEGMENTS,
+  },
+  {
+    presetKey: 'air_15d',
+    labelZh: '空运 15 天',
+    labelPt: 'Frete aéreo 15 dias',
+    totalDays: 15,
+    segments: [
+      { key: 'air_freight', labelZh: '空运', labelPt: 'Frete aéreo', days: 15 },
+    ],
+  },
+  {
+    presetKey: 'local_7d',
+    labelZh: '本地采购 7 天',
+    labelPt: 'Compra local 7 dias',
+    totalDays: 7,
+    segments: [
+      { key: 'local_sourcing', labelZh: '本地采购', labelPt: 'Compra local', days: 7 },
+    ],
+  },
+];
+
+function buildCutoffPresets(date2026: string, nextDate: string): Record<PrepLeadTimePresetKey, { date2026: string; nextDate: string; totalDays: number }> {
+  const out = {} as Record<PrepLeadTimePresetKey, { date2026: string; nextDate: string; totalDays: number }>;
+  for (const preset of PREP_LEAD_TIME_PRESETS) {
+    out[preset.presetKey] = {
+      date2026: subtractDays(date2026, preset.totalDays),
+      nextDate: subtractDays(nextDate, preset.totalDays),
+      totalDays: preset.totalDays,
+    };
+  }
+  return out;
+}
+
 function calendarEntry(
   editionDate: string,
   input: Omit<
     BrazilRetailCalendarEntry,
-    'nextDate' | 'seaFreightPrepCutoffDays' | 'seaFreightPrepCutoffDate' | 'nextSeaFreightPrepCutoffDate' | 'prepReminderZh'
+    'nextDate' | 'seaFreightPrepCutoffDays' | 'seaFreightPrepCutoffDate' | 'nextSeaFreightPrepCutoffDate' | 'prepSegments' | 'cutoffByPreset' | 'prepReminderZh'
   > & { date2027: string },
 ): BrazilRetailCalendarEntry {
-  const cutoff2026 = subtractDays(input.date2026, 50);
   const nextDate = input.date2026 >= editionDate ? input.date2026 : input.date2027;
-  const nextCutoff = subtractDays(nextDate, 50);
+  const cutoffByPreset = buildCutoffPresets(input.date2026, nextDate);
+  const seaCutoff = cutoffByPreset.sea_80d;
   const nextYear = nextDate.slice(0, 4);
   return {
     ...input,
     nextDate,
-    seaFreightPrepCutoffDays: 50,
-    seaFreightPrepCutoffDate: cutoff2026,
-    nextSeaFreightPrepCutoffDate: nextCutoff,
-    prepReminderZh: `海运备货至少提前 50 天，${nextYear} 年截单为 ${nextCutoff}。`,
+    seaFreightPrepCutoffDays: DEFAULT_SEA_PREP_DAYS,
+    seaFreightPrepCutoffDate: seaCutoff.date2026,
+    nextSeaFreightPrepCutoffDate: seaCutoff.nextDate,
+    prepSegments: SEA_80D_SEGMENTS,
+    cutoffByPreset,
+    prepReminderZh: `海运全链路备货至少提前 ${DEFAULT_SEA_PREP_DAYS} 天（工厂 15 + 海运 40 + 清关 15 + 入仓 10），${nextYear} 年截单为 ${seaCutoff.nextDate}。`,
   };
 }
 
-const STATE_FREIGHT_ROWS: BrazilStateFreightReferenceRow[] = [
-  { stateCode: 'AC', stateName: 'Acre', macroRegion: 'Norte', relativeFreightMultiplier: 2.5, typicalTransitDaysMin: 8, typicalTransitDaysMax: 15, interstateIcmsFromSpPct: 7, internalIcmsPct: 19 },
-  { stateCode: 'AL', stateName: 'Alagoas', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.85, typicalTransitDaysMin: 5, typicalTransitDaysMax: 9, interstateIcmsFromSpPct: 7, internalIcmsPct: 20.5 },
-  { stateCode: 'AP', stateName: 'Amapá', macroRegion: 'Norte', relativeFreightMultiplier: 2.35, typicalTransitDaysMin: 8, typicalTransitDaysMax: 14, interstateIcmsFromSpPct: 7, internalIcmsPct: 18 },
-  { stateCode: 'AM', stateName: 'Amazonas', macroRegion: 'Norte', relativeFreightMultiplier: 2.45, typicalTransitDaysMin: 8, typicalTransitDaysMax: 15, interstateIcmsFromSpPct: 7, internalIcmsPct: 20 },
-  { stateCode: 'BA', stateName: 'Bahia', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.55, typicalTransitDaysMin: 4, typicalTransitDaysMax: 7, interstateIcmsFromSpPct: 7, internalIcmsPct: 20.5 },
-  { stateCode: 'CE', stateName: 'Ceará', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.8, typicalTransitDaysMin: 5, typicalTransitDaysMax: 9, interstateIcmsFromSpPct: 7, internalIcmsPct: 20 },
-  { stateCode: 'DF', stateName: 'Distrito Federal', macroRegion: 'Centro-Oeste', relativeFreightMultiplier: 1.4, typicalTransitDaysMin: 3, typicalTransitDaysMax: 6, interstateIcmsFromSpPct: 7, internalIcmsPct: 20 },
-  { stateCode: 'ES', stateName: 'Espírito Santo', macroRegion: 'Sudeste', relativeFreightMultiplier: 1.25, typicalTransitDaysMin: 2, typicalTransitDaysMax: 4, interstateIcmsFromSpPct: 7, internalIcmsPct: 17 },
-  { stateCode: 'GO', stateName: 'Goiás', macroRegion: 'Centro-Oeste', relativeFreightMultiplier: 1.35, typicalTransitDaysMin: 3, typicalTransitDaysMax: 6, interstateIcmsFromSpPct: 7, internalIcmsPct: 19 },
-  { stateCode: 'MA', stateName: 'Maranhão', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.75, typicalTransitDaysMin: 5, typicalTransitDaysMax: 9, interstateIcmsFromSpPct: 7, internalIcmsPct: 23 },
-  { stateCode: 'MT', stateName: 'Mato Grosso', macroRegion: 'Centro-Oeste', relativeFreightMultiplier: 1.45, typicalTransitDaysMin: 3, typicalTransitDaysMax: 6, interstateIcmsFromSpPct: 7, internalIcmsPct: 17 },
-  { stateCode: 'MS', stateName: 'Mato Grosso do Sul', macroRegion: 'Centro-Oeste', relativeFreightMultiplier: 1.55, typicalTransitDaysMin: 4, typicalTransitDaysMax: 7, interstateIcmsFromSpPct: 7, internalIcmsPct: 17 },
-  { stateCode: 'MG', stateName: 'Minas Gerais', macroRegion: 'Sudeste', relativeFreightMultiplier: 1.2, typicalTransitDaysMin: 2, typicalTransitDaysMax: 4, interstateIcmsFromSpPct: 12, internalIcmsPct: 18 },
-  { stateCode: 'PA', stateName: 'Pará', macroRegion: 'Norte', relativeFreightMultiplier: 2.1, typicalTransitDaysMin: 7, typicalTransitDaysMax: 12, interstateIcmsFromSpPct: 7, internalIcmsPct: 19 },
-  { stateCode: 'PB', stateName: 'Paraíba', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.9, typicalTransitDaysMin: 5, typicalTransitDaysMax: 10, interstateIcmsFromSpPct: 7, internalIcmsPct: 20 },
-  { stateCode: 'PR', stateName: 'Paraná', macroRegion: 'Sul', relativeFreightMultiplier: 1.2, typicalTransitDaysMin: 2, typicalTransitDaysMax: 4, interstateIcmsFromSpPct: 12, internalIcmsPct: 19.5 },
-  { stateCode: 'PE', stateName: 'Pernambuco', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.8, typicalTransitDaysMin: 5, typicalTransitDaysMax: 9, interstateIcmsFromSpPct: 7, internalIcmsPct: 20.5 },
-  { stateCode: 'PI', stateName: 'Piauí', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.75, typicalTransitDaysMin: 5, typicalTransitDaysMax: 9, interstateIcmsFromSpPct: 7, internalIcmsPct: 22.5 },
-  { stateCode: 'RJ', stateName: 'Rio de Janeiro', macroRegion: 'Sudeste', relativeFreightMultiplier: 1.15, typicalTransitDaysMin: 2, typicalTransitDaysMax: 3, interstateIcmsFromSpPct: 12, internalIcmsPct: 20 },
-  { stateCode: 'RN', stateName: 'Rio Grande do Norte', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.9, typicalTransitDaysMin: 5, typicalTransitDaysMax: 10, interstateIcmsFromSpPct: 7, internalIcmsPct: 20 },
-  { stateCode: 'RS', stateName: 'Rio Grande do Sul', macroRegion: 'Sul', relativeFreightMultiplier: 1.35, typicalTransitDaysMin: 3, typicalTransitDaysMax: 5, interstateIcmsFromSpPct: 12, internalIcmsPct: 17 },
-  { stateCode: 'RO', stateName: 'Rondônia', macroRegion: 'Norte', relativeFreightMultiplier: 2.2, typicalTransitDaysMin: 6, typicalTransitDaysMax: 11, interstateIcmsFromSpPct: 7, internalIcmsPct: 19.5 },
-  { stateCode: 'RR', stateName: 'Roraima', macroRegion: 'Norte', relativeFreightMultiplier: 2.6, typicalTransitDaysMin: 8, typicalTransitDaysMax: 16, interstateIcmsFromSpPct: 7, internalIcmsPct: 20 },
-  { stateCode: 'SC', stateName: 'Santa Catarina', macroRegion: 'Sul', relativeFreightMultiplier: 1.3, typicalTransitDaysMin: 2, typicalTransitDaysMax: 5, interstateIcmsFromSpPct: 12, internalIcmsPct: 17 },
-  { stateCode: 'SP', stateName: 'São Paulo', macroRegion: 'Sudeste', relativeFreightMultiplier: 1, typicalTransitDaysMin: 1, typicalTransitDaysMax: 2, interstateIcmsFromSpPct: null, internalIcmsPct: 18 },
-  { stateCode: 'SE', stateName: 'Sergipe', macroRegion: 'Nordeste', relativeFreightMultiplier: 1.75, typicalTransitDaysMin: 4, typicalTransitDaysMax: 8, interstateIcmsFromSpPct: 7, internalIcmsPct: 19 },
-  { stateCode: 'TO', stateName: 'Tocantins', macroRegion: 'Norte', relativeFreightMultiplier: 1.95, typicalTransitDaysMin: 5, typicalTransitDaysMax: 10, interstateIcmsFromSpPct: 7, internalIcmsPct: 20 },
+function deriveCommissionPctRange(tiers: readonly PlatformFeeTier[]): [number, number] {
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  for (const tier of tiers) {
+    const bounds = tier.commissionPctRange ?? [tier.commissionPct, tier.commissionPct];
+    min = Math.min(min, bounds[0]);
+    max = Math.max(max, bounds[1]);
+  }
+  return [min, max];
+}
+
+function deriveFixedFeeRange(tiers: readonly PlatformFeeTier[]): [number, number] {
+  const fees = tiers.map(tier => tier.fixedFeeBrl);
+  return [Math.min(...fees), Math.max(...fees)];
+}
+
+function platformBenchmark(
+  input: Omit<BrazilPlatformFeeBenchmark, 'asOf' | 'sourceQuality' | 'commissionPctRange' | 'fixedPerItemFeeBrlRange'> & { tiers: PlatformFeeTier[] },
+): BrazilPlatformFeeBenchmark {
+  return {
+    ...input,
+    commissionPctRange: deriveCommissionPctRange(input.tiers),
+    fixedPerItemFeeBrlRange: deriveFixedFeeRange(input.tiers),
+    asOf: AS_OF,
+    sourceQuality: 'benchmark_reference',
+  };
+}
+
+const SHOPEE_TIERS: PlatformFeeTier[] = [
+  { tierKey: 'shopee_lt_80', minPriceBrl: 0, maxPriceBrl: 80, commissionPct: 20, fixedFeeBrl: 4.5, planType: 'default', notesZh: '80 BRL 以下常见 CPF/CNPJ 佣金档。' },
+  { tierKey: 'shopee_80_to_99_99', minPriceBrl: 80, maxPriceBrl: 100, commissionPct: 14, fixedFeeBrl: 16, planType: 'default' },
+  { tierKey: 'shopee_100_to_199_99', minPriceBrl: 100, maxPriceBrl: 200, commissionPct: 14, fixedFeeBrl: 20, planType: 'default' },
+  { tierKey: 'shopee_gte_200', minPriceBrl: 200, maxPriceBrl: null, commissionPct: 14, fixedFeeBrl: 26, planType: 'default' },
+];
+
+const TIKTOK_TIERS: PlatformFeeTier[] = [
+  { tierKey: 'tiktok_lt_50', minPriceBrl: 0, maxPriceBrl: 50, commissionPct: 10, fixedFeeBrl: 4, planType: 'default' },
+  { tierKey: 'tiktok_gte_50', minPriceBrl: 50, maxPriceBrl: null, commissionPct: 6, fixedFeeBrl: 6, planType: 'default' },
+];
+
+const MERCADOLIVRE_TIERS: PlatformFeeTier[] = [
+  { tierKey: 'mercadolivre_classico_full', minPriceBrl: 0, maxPriceBrl: null, commissionPct: 12, commissionPctRange: [10, 14], fixedFeeBrl: 0, planType: 'classico', fulfillmentTypes: ['full', 'coleta', 'agencia'] },
+  { tierKey: 'mercadolivre_premium_full', minPriceBrl: 0, maxPriceBrl: null, commissionPct: 17, commissionPctRange: [15, 19], fixedFeeBrl: 0, planType: 'premium', fulfillmentTypes: ['full', 'coleta', 'agencia'] },
+  { tierKey: 'mercadolivre_classico_flex_low', minPriceBrl: 0, maxPriceBrl: 79, commissionPct: 12, commissionPctRange: [10, 14], fixedFeeBrl: 6.75, planType: 'classico', fulfillmentTypes: ['flex', 'self'] },
+  { tierKey: 'mercadolivre_premium_flex_low', minPriceBrl: 0, maxPriceBrl: 79, commissionPct: 17, commissionPctRange: [15, 19], fixedFeeBrl: 6.75, planType: 'premium', fulfillmentTypes: ['flex', 'self'] },
+];
+
+const AMAZON_TIERS: PlatformFeeTier[] = [
+  { tierKey: 'amazon_professional', minPriceBrl: 0, maxPriceBrl: null, commissionPct: 14, commissionPctRange: [10, 15], fixedFeeBrl: 0, planType: 'professional' },
+  { tierKey: 'amazon_individual', minPriceBrl: 0, maxPriceBrl: null, commissionPct: 14, commissionPctRange: [10, 15], fixedFeeBrl: 2, planType: 'individual' },
+];
+
+const PLATFORM_FEES: BrazilPlatformFeeBenchmark[] = [
+  platformBenchmark({
+    channel: 'tiktok_shop_br',
+    label: 'TikTok Shop Brasil',
+    tiers: TIKTOK_TIERS,
+    shippingFeeProgram: {
+      enabledByDefault: true,
+      ratePct: 6,
+      capBrl: 50,
+      refundableOnReturn: false,
+      labelZh: 'Shipping Fee Program (6%，封顶 R$50，退货不退)',
+      labelPt: 'Programa de Frete (6%, teto R$50, não reembolsável)',
+    },
+    requiresLocalCnpj: true,
+    supportsAffiliate: true,
+    notesZh: [
+      '官方卖家费用页按折后价分档。低于 50 BRL 为 10% + 4 BRL/件，50 BRL 及以上为 6% + 6 BRL/件。',
+      'Shipping Fee Program 另收 6%，单件上限 50 BRL 且退货不退还。达人佣金和广告费不包含在此基准内。',
+    ],
+  }),
+  platformBenchmark({
+    channel: 'mercadolivre',
+    label: 'Mercado Livre Brasil',
+    tiers: MERCADOLIVRE_TIERS,
+    priceCliffs: [
+      {
+        cliffKey: 'ml_free_shipping_79',
+        thresholdBrl: 79,
+        kind: 'free_shipping_mandatory',
+        descriptionZh: '79 BRL 起 Mercado Envios 强制包邮门槛生效，低价单的运费会直接吞掉利润。',
+        descriptionPt: 'A partir de R$79 o frete grátis obrigatório do Mercado Envios entra em vigor.',
+        recommendedBelowBrl: 78.9,
+      },
+    ],
+    freeShippingCliffBrl: 79,
+    requiresLocalCnpj: true,
+    supportsAffiliate: false,
+    notesZh: [
+      'Clássico 通常约 10% 至 14%，Premium 通常约 15% 至 19%，具体取决于类目。',
+      '2026-03 后固定费取决于物流方式。Full、Coleta 或 Agência 低价单不再收固定费，但按重量和价格带收取 Envios 成本；Flex 或自发货低价单仍可能保留固定费。',
+      '低于 79 BRL 的单品在 Flex 或自发货下要同时核对固定费与强制包邮门槛。',
+    ],
+  }),
+  platformBenchmark({
+    channel: 'shopee_br',
+    label: 'Shopee Brasil',
+    tiers: SHOPEE_TIERS,
+    priceCliffs: [
+      {
+        cliffKey: 'shopee_fee_jump_80',
+        thresholdBrl: 80,
+        kind: 'fee_tier_jump',
+        descriptionZh: '低于 80 BRL 佣金 20% 且单件费 4.50 BRL；达到 80 BRL 后佣金降至 14%，单件费跳到 16 BRL。',
+        descriptionPt: 'Abaixo de R$80: 20% + R$4,50 por item; a partir de R$80: 14% + R$16 por item.',
+        recommendedBelowBrl: 79.9,
+      },
+      {
+        cliffKey: 'shopee_fee_jump_100',
+        thresholdBrl: 100,
+        kind: 'fee_tier_jump',
+        descriptionZh: '达到 100 BRL 后单件费跳到 20 BRL，佣金仍为 14%。',
+        descriptionPt: 'A partir de R$100 o fee fixo sobe para R$20 por item, com comissão de 14%.',
+        recommendedBelowBrl: 99.9,
+      },
+      {
+        cliffKey: 'shopee_fee_jump_200',
+        thresholdBrl: 200,
+        kind: 'fee_tier_jump',
+        descriptionZh: '达到 200 BRL 后单件费跳到 26 BRL，佣金仍为 14%。',
+        descriptionPt: 'A partir de R$200 o fee fixo sobe para R$26 por item, com comissão de 14%.',
+        recommendedBelowBrl: 199.9,
+      },
+    ],
+    requiresLocalCnpj: false,
+    supportsAffiliate: false,
+    notesZh: [
+      '2026-10-01 后 CNPJ 与常见 CPF 口径：80 BRL 以下通常 20% + 4.50 BRL/件，80 BRL 以上按价格带为 14% + 16 至 26 BRL/件。',
+      '低于 8 BRL 商品、CPF 高订单量附加费、FSS、CCB、SPayLater 和物流服务费需按店铺后台账单单列。',
+    ],
+  }),
+  platformBenchmark({
+    channel: 'amazon_br',
+    label: 'Amazon Brasil',
+    tiers: AMAZON_TIERS,
+    requiresLocalCnpj: true,
+    supportsAffiliate: false,
+    notesZh: [
+      '销售佣金按类目多为 10% 至 15%，并有单件最低佣金。',
+      'Individual 计划按售出商品收 2 BRL/件。Professional 计划按月订阅，不把月租摊入此单件基准；DBA/FBA 物流费另算。',
+    ],
+  }),
 ];
 
 export function buildBrazilReferenceSnapshot(editionDate: string, generatedAt: string): BrazilReferenceSnapshot {
@@ -73,6 +373,7 @@ export function buildBrazilReferenceSnapshot(editionDate: string, generatedAt: s
     taxAndFees: {
       asOf: AS_OF,
       sourceQuality: 'benchmark_reference',
+      vetSpreadPct: 2.0,
       remessaConformeCrossBorder: [
         {
           tierKey: 'up_to_usd_50',
@@ -127,59 +428,15 @@ export function buildBrazilReferenceSnapshot(editionDate: string, generatedAt: s
         simplesNacionalRetailTypicalEffectivePctRange: [6, 11.5],
         simplesNacionalAnexoINominalPctRange: [4, 19],
         interstateIcmsPctReference: [7, 12],
+        importedInterstateIcmsPct: 4,
         destinationInternalIcmsPctRange: [17, 23],
-        difalNoteZh: '本地 CNPJ 跨州销售通常比较目的州内部 ICMS 与 7% 或 12% 州际税率之间的 DIFAL。州内 modal rate 目前约 17% 至 23%，Simples Nacional、FCP、产品例外和 2026 税改过渡都要按发票场景复核。',
+        lucroPresumidoRef: {
+          pisCofinsPct: 3.65,
+          irpjCsllEffectivePct: 2.28,
+        },
+        difalNoteZh: '本地 CNPJ 跨州销售通常比较目的州内部 ICMS 与 7% 或 12% 州际税率之间的 DIFAL；进口商品州际税率按 Resolução do Senado 13/2012 为 4%。州内 modal rate 目前约 17% 至 23%，Simples Nacional、FCP、产品例外和 2026 税改过渡都要按发票场景复核。',
       },
-      platformFees: [
-        {
-          channel: 'tiktok_shop_br',
-          label: 'TikTok Shop Brasil',
-          commissionPctRange: [6, 10],
-          fixedPerItemFeeBrlRange: [4, 6],
-          asOf: AS_OF,
-          sourceQuality: 'benchmark_reference',
-          notesZh: [
-            '官方卖家费用页按折后价分档。低于 50 BRL 为 10% + 4 BRL/件，50 BRL 及以上为 6% + 6 BRL/件。',
-            'Shipping Fee Program 另收 6%，单件上限 50 BRL。达人佣金和广告费不包含在此基准内。',
-          ],
-        },
-        {
-          channel: 'mercadolivre',
-          label: 'Mercado Livre Brasil',
-          commissionPctRange: [10, 19],
-          fixedPerItemFeeBrlRange: [0, 6.75],
-          asOf: AS_OF,
-          sourceQuality: 'benchmark_reference',
-          notesZh: [
-            'Clássico 通常约 10% 至 14%，Premium 通常约 15% 至 19%，具体取决于类目。',
-            '2026-03 后固定费取决于物流方式。Full、Coleta 或 Agência 低价单不再收固定费，但按重量和价格带收取 Envios 成本；Flex 或自发货低价单仍可能保留固定费。',
-          ],
-        },
-        {
-          channel: 'shopee_br',
-          label: 'Shopee Brasil',
-          commissionPctRange: [14, 20],
-          fixedPerItemFeeBrlRange: [4.5, 26],
-          asOf: AS_OF,
-          sourceQuality: 'benchmark_reference',
-          notesZh: [
-            '2026-10-01 后 CNPJ 与常见 CPF 口径：80 BRL 以下通常 20% + 4.50 BRL/件，80 BRL 以上按价格带为 14% + 16 至 26 BRL/件。',
-            '低于 8 BRL 商品、CPF 高订单量附加费、FSS、CCB、SPayLater 和物流服务费需按店铺后台账单单列。',
-          ],
-        },
-        {
-          channel: 'amazon_br',
-          label: 'Amazon Brasil',
-          commissionPctRange: [10, 15],
-          fixedPerItemFeeBrlRange: [0, 2],
-          asOf: AS_OF,
-          sourceQuality: 'benchmark_reference',
-          notesZh: [
-            '销售佣金按类目多为 10% 至 15%，并有单件最低佣金。',
-            'Individual 计划按售出商品收 2 BRL/件。Professional 计划按月订阅，不把月租摊入此单件基准；DBA/FBA 物流费另算。',
-          ],
-        },
-      ],
+      platformFees: PLATFORM_FEES,
     },
     stateFreight: STATE_FREIGHT_ROWS,
     retailCalendar: [
@@ -294,7 +551,9 @@ export function buildBrazilReferenceSnapshot(editionDate: string, generatedAt: s
         peakCategories: ['toys_leisure', 'home_lighting_decor', 'fragrance_body', 'home_apparel'],
       }),
     ],
-    seasonalityNoteZh: '巴西位于南半球，12 月至 3 月为夏季，6 月至 8 月为冬季，季节节奏与中国和北半球电商相反。跨境海运备货按至少 50 天倒排，空运与本地仓补货可另行缩短。',
+    prepLeadTimePresets: [...PREP_LEAD_TIME_PRESETS],
+    defaultPrepLeadDays: DEFAULT_SEA_PREP_DAYS,
+    seasonalityNoteZh: '巴西位于南半球，12 月至 3 月为夏季，6 月至 8 月为冬季，季节节奏与中国和北半球电商相反。跨境海运按 80 天全链路倒排（工厂 15 + 海运 40 + 清关 15 + 入仓 10），空运 15 天与本地采购 7 天可另行缩短。',
     sources: [
       {
         sourceKey: 'receita_remessa_conforme',
@@ -336,7 +595,7 @@ export function buildBrazilReferenceSnapshot(editionDate: string, generatedAt: s
         sourceKey: 'icms_state_table',
         label: 'ICMS state-rate reference tables',
         url: 'https://www.ncmbrasil.com.br/icms',
-        noteZh: '27 州内部 ICMS modal rate。税费基准不替代会计师逐票审核。',
+        noteZh: '27 州内部 ICMS modal rate 与州际 4%/7%/12% 规则。税费基准不替代会计师逐票审核。',
       },
     ],
   };

@@ -127,6 +127,8 @@ export interface BriefingEvidencePack {
   editionDate: string;
   facts: BriefingFact[];
   attentionConnectors?: Array<{ source: string; status: ConnectorHealthStatus }>;
+  cnyBrlStatus?: 'ok' | 'degraded' | 'invalid';
+  cnyBrlWarning?: string | null;
 }
 
 export interface MacroLatestSnapshot {
@@ -134,6 +136,12 @@ export interface MacroLatestSnapshot {
   usdBrlDate: string | null;
   usdBrlDeltaPct: number | null;
   cnyBrlEstimate: number | null;
+  cnyBrlDate?: string | null;
+  cnyBrlSource?: string | null;
+  cnyBrlStatus?: 'ok' | 'degraded' | 'invalid';
+  cnyBrlWarning?: string | null;
+  impliedUsdCny?: number | null;
+  fxDateGapDays?: number | null;
   selicPct: number | null;
   selicDate: string | null;
   ipcaMonthlyPct: number | null;
@@ -294,6 +302,7 @@ export interface RisingQueryKindCounts {
   commerce: number;
   generalTrend: number;
   total: number;
+  filteredGeneralTrend?: number;
 }
 
 export interface ViralVideoSignal {
@@ -616,11 +625,57 @@ export interface BrazilRemessaConformeTier {
   notesZh: string;
 }
 
+export type BrazilUfCode =
+  | 'AC' | 'AL' | 'AP' | 'AM' | 'BA' | 'CE' | 'DF' | 'ES' | 'GO'
+  | 'MA' | 'MT' | 'MS' | 'MG' | 'PA' | 'PB' | 'PR' | 'PE' | 'PI'
+  | 'RJ' | 'RN' | 'RS' | 'RO' | 'RR' | 'SC' | 'SP' | 'SE' | 'TO';
+
+export type GoodsOrigin = 'imported' | 'domestic';
+
+export type PlatformPlanType = 'default' | 'classico' | 'premium' | 'professional' | 'individual';
+export type PlatformFulfillmentType = 'full' | 'coleta' | 'agencia' | 'flex' | 'self' | 'fba' | 'dba';
+
+export interface PlatformFeeTier {
+  tierKey: string;
+  minPriceBrl: number;
+  maxPriceBrl: number | null;
+  commissionPct: number;
+  commissionPctRange?: [number, number];
+  fixedFeeBrl: number;
+  planType?: PlatformPlanType;
+  fulfillmentTypes?: PlatformFulfillmentType[];
+  notesZh?: string;
+}
+
+export interface PlatformPriceCliff {
+  cliffKey: string;
+  thresholdBrl: number;
+  kind: 'free_shipping_mandatory' | 'fee_tier_jump';
+  descriptionZh: string;
+  descriptionPt: string;
+  recommendedBelowBrl: number;
+}
+
+export interface PlatformShippingProgram {
+  enabledByDefault: boolean;
+  ratePct: number;
+  capBrl: number;
+  refundableOnReturn: boolean;
+  labelZh: string;
+  labelPt: string;
+}
+
 export interface BrazilPlatformFeeBenchmark {
   channel: CommerceChannel;
   label: string;
   commissionPctRange: [number, number];
   fixedPerItemFeeBrlRange: [number, number] | null;
+  tiers?: PlatformFeeTier[];
+  priceCliffs?: PlatformPriceCliff[];
+  shippingFeeProgram?: PlatformShippingProgram;
+  freeShippingCliffBrl?: number;
+  requiresLocalCnpj?: boolean;
+  supportsAffiliate?: boolean;
   asOf: string;
   sourceQuality: 'benchmark_reference';
   notesZh: string[];
@@ -629,12 +684,18 @@ export interface BrazilPlatformFeeBenchmark {
 export interface BrazilTaxAndFeesReference {
   asOf: string;
   sourceQuality: 'benchmark_reference';
+  vetSpreadPct?: number;
   remessaConformeCrossBorder: BrazilRemessaConformeTier[];
   localCnpj: {
     simplesNacionalRetailTypicalEffectivePctRange: [number, number];
     simplesNacionalAnexoINominalPctRange: [number, number];
     interstateIcmsPctReference: [number, number];
+    importedInterstateIcmsPct?: 4;
     destinationInternalIcmsPctRange: [number, number];
+    lucroPresumidoRef?: {
+      pisCofinsPct: number;
+      irpjCsllEffectivePct: number;
+    };
     difalNoteZh: string;
   };
   platformFees: BrazilPlatformFeeBenchmark[];
@@ -651,6 +712,23 @@ export interface BrazilStateFreightReferenceRow {
   internalIcmsPct: number;
 }
 
+export type PrepLeadTimePresetKey = 'sea_80d' | 'air_15d' | 'local_7d';
+
+export interface PrepLeadTimeSegment {
+  key: 'factory' | 'sea_freight' | 'customs' | 'warehouse_inbound' | 'air_freight' | 'local_sourcing';
+  labelZh: string;
+  labelPt: string;
+  days: number;
+}
+
+export interface PrepLeadTimePreset {
+  presetKey: PrepLeadTimePresetKey;
+  labelZh: string;
+  labelPt: string;
+  totalDays: number;
+  segments: PrepLeadTimeSegment[];
+}
+
 export interface BrazilRetailCalendarEntry {
   key: string;
   labelZh: string;
@@ -662,9 +740,11 @@ export interface BrazilRetailCalendarEntry {
   date2027?: string;
   nextDate?: string;
   peakCategories: string[];
-  seaFreightPrepCutoffDays: 50;
+  seaFreightPrepCutoffDays: number;
   seaFreightPrepCutoffDate: string;
   nextSeaFreightPrepCutoffDate?: string;
+  prepSegments?: PrepLeadTimeSegment[];
+  cutoffByPreset?: Record<PrepLeadTimePresetKey, { date2026: string; nextDate: string; totalDays: number }>;
   prepReminderZh: string;
 }
 
@@ -672,6 +752,8 @@ export interface BrazilReferenceSnapshot extends PublicSnapshotBase {
   taxAndFees: BrazilTaxAndFeesReference;
   stateFreight: BrazilStateFreightReferenceRow[];
   retailCalendar: BrazilRetailCalendarEntry[];
+  prepLeadTimePresets?: PrepLeadTimePreset[];
+  defaultPrepLeadDays?: number;
   seasonalityNoteZh: string;
   sources: BrazilReferenceSource[];
 }
