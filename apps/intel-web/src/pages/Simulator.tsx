@@ -1,22 +1,30 @@
-import { Suspense, useMemo, type ReactNode } from 'react';
-import { DataBoundary, useOverlay, useSnapshots } from '../app/data.tsx';
-import { setParam, useLocation } from '../app/router.tsx';
-import type { BrazilUfCode, CategoryPriceBand } from '../data/contract.ts';
+import type { ReactNode } from 'react';
+import { useOverlay, useSnapshots } from '../app/data.tsx';
+import { useLocation } from '../app/router.tsx';
+import type { BrazilUfCode } from '../data/contract.ts';
 import { simulatorPrefill } from '../data/merge.ts';
 import { fmtBrl, fmtCny, fmtNumber, fmtPct } from '../domain/format.ts';
 import { computeDifalPct, REMESSA_CONFORME_ICMS_PCT, STATE_INTERNAL_ICMS_PCT } from '../domain/reference.ts';
 import {
+  AMAZON_FULFILLMENT_WEIGHT_TIERS,
   compareChannels,
+  computeKitComparison,
   computeOrderEconomics,
   detectPriceCliffs,
   ML_FREE_SHIPPING_WEIGHT_TIERS,
   resolvePlatformFee,
   SALES_CHANNELS,
+  SIMPLES_ANEXO_I_BRACKETS,
+  TIKTOK_AFFILIATE_PRESETS,
+  type AmazonWeightTierKey,
+  type KitComparisonRow,
   type MlWeightTierKey,
   type OrderCostStack,
+  type OrderEconomicsInput,
   type OrderEconomicsResult,
   type PriceCliffAlert,
   type SalesChannel,
+  type SimplesBracketKey,
 } from '../domain/unitEconomics.ts';
 import { useI18n, type I18nKey, type Locale, type Translate } from '../i18n/index.tsx';
 import { Bar } from '../ui/primitives.tsx';
@@ -49,6 +57,7 @@ const PRESET_LABEL: Record<PresetId, I18nKey> = {
 const TAX_LABEL: Record<TaxKind, I18nKey> = {
   local_simples: 'tax.simples',
   local_lucro_presumido: 'tax.presumido',
+  local_lucro_real: 'tax.real',
   remessa_conforme: 'tax.remessa',
 };
 
@@ -62,6 +71,7 @@ const STACK_ROWS: ReadonlyArray<{ key: keyof OrderCostStack; label: I18nKey; ton
   { key: 'adSpendBrl', label: 'stack.ads', tone: 8 },
   { key: 'vetFxLossBrl', label: 'stack.vet', tone: 9 },
   { key: 'returnsLossBrl', label: 'stack.returns', tone: 6 },
+  { key: 'capitalCostBrl', label: 'stack.capital', tone: 9 },
 ];
 
 const UFS = Object.keys(STATE_INTERNAL_ICMS_PCT).sort() as BrazilUfCode[];
@@ -76,6 +86,7 @@ function NumField({
   step = 0.5,
   max,
   tip,
+  hint,
   onChange,
 }: {
   id: string;
@@ -85,6 +96,7 @@ function NumField({
   step?: number;
   max?: number;
   tip?: ReactNode;
+  hint?: ReactNode;
   onChange: (value: number) => void;
 }) {
   return (
@@ -109,6 +121,7 @@ function NumField({
         />
         <span className="sim-field__unit">{unit}</span>
       </span>
+      {hint ? <span className="sim-field__hint">{hint}</span> : null}
     </div>
   );
 }
@@ -129,6 +142,25 @@ function Segmented<T extends string>({
       {options.map(o => (
         <button key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)}>
           {o.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const AFFILIATE_PRESET_LABEL: Record<(typeof TIKTOK_AFFILIATE_PRESETS)[number], I18nKey> = {
+  0: 'affiliate.organic',
+  12: 'affiliate.public',
+  20: 'affiliate.top',
+};
+
+function AffiliatePresetPills({ state, set, compact = false }: { state: SimState; set: Patch; compact?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <div className={`sim-affpresets${compact ? ' sim-affpresets--compact' : ''}`} role="group" aria-label={t('in.affiliateQuick')}>
+      {TIKTOK_AFFILIATE_PRESETS.map(pct => (
+        <button key={pct} type="button" aria-pressed={state.affiliateCommissionPct === pct} onClick={() => set({ affiliateCommissionPct: pct })}>
+          {t(AFFILIATE_PRESET_LABEL[pct])}
         </button>
       ))}
     </div>
@@ -161,6 +193,7 @@ function feeText(channel: SalesChannel, state: SimState, locale: Locale, t: Tran
   let text = `${fmtNumber(fee.commissionPct, fee.commissionPct % 1 ? 1 : 0, locale)}% + ${fmtBrl(fee.fixedFeeBrl, 2, locale)}`;
   if (fee.shippingProgramFeeBrl > 0) text += ` + ${t('fee.sfp', { amount: fmtBrl(fee.shippingProgramFeeBrl, 2, locale) })}`;
   if (fee.mlFreeShippingSurchargeBrl > 0) text += ` + ${t('fee.mlFreight', { amount: fmtBrl(fee.mlFreeShippingSurchargeBrl, 2, locale) })}`;
+  else if (fee.platformFulfillmentFreightBrl > 0) text += ` + ${t('fee.platformFreight', { amount: fmtBrl(fee.platformFulfillmentFreightBrl, 2, locale) })}`;
   return text;
 }
 
@@ -213,6 +246,7 @@ function ChannelOptions({ state, set }: { state: SimState; set: Patch }) {
   if (state.channel === 'tiktok_shop_br') {
     return (
       <div className="sim-sub">
+        <AffiliatePresetPills state={state} set={set} />
         <NumField
           id="sim-affiliate"
           label={t('in.affiliate')}
@@ -265,7 +299,8 @@ function ChannelOptions({ state, set }: { state: SimState; set: Patch }) {
                 const tier = ML_FREE_SHIPPING_WEIGHT_TIERS[key];
                 return (
                   <option key={key} value={key}>
-                    {locale === 'pt-BR' ? tier.labelPt : tier.labelZh} · {fmtBrl(tier.surchargeBrl, 2, locale)}
+                    {locale === 'pt-BR' ? tier.labelPt : tier.labelZh}
+                    {` · <R$79 ${fmtBrl(tier.under79EnviosBrl, 2, locale)} / ≥R$79 ${fmtBrl(tier.surchargeBrl, 2, locale)}`}
                   </option>
                 );
               })}
@@ -284,8 +319,49 @@ function ChannelOptions({ state, set }: { state: SimState; set: Patch }) {
     );
   }
   if (state.channel === 'amazon_br') {
+    const tier = AMAZON_FULFILLMENT_WEIGHT_TIERS[state.amazonWeightTier];
+    const tierUnder = state.amazonFulfillment === 'dba' ? tier.dbaUnder79Brl : tier.fbaUnder79Brl;
+    const tierGte = state.amazonFulfillment === 'dba' ? tier.dbaGte79Brl : tier.fbaGte79Brl;
     return (
       <div className="sim-sub">
+        <Segmented
+          label={t('in.amazonFulfillment')}
+          value={state.amazonFulfillment}
+          options={[
+            { value: 'fba', label: t('in.amazonFba') },
+            { value: 'dba', label: t('in.amazonDba') },
+            { value: 'self', label: t('in.amazonSelf') },
+          ]}
+          onChange={amazonFulfillment => set({ amazonFulfillment })}
+        />
+        <div className="sim-field">
+          <span className="sim-field__label">
+            <label htmlFor="sim-amazon-tier">{t('in.amazonTier')}</label>
+          </span>
+          <span className="sim-field__input">
+            <select
+              id="sim-amazon-tier"
+              value={state.amazonWeightTier}
+              disabled={state.amazonFulfillment === 'self'}
+              onChange={event => set({ amazonWeightTier: event.target.value as AmazonWeightTierKey })}
+            >
+              {(Object.keys(AMAZON_FULFILLMENT_WEIGHT_TIERS) as AmazonWeightTierKey[]).map(key => {
+                const option = AMAZON_FULFILLMENT_WEIGHT_TIERS[key];
+                const under = state.amazonFulfillment === 'dba' ? option.dbaUnder79Brl : option.fbaUnder79Brl;
+                const gte = state.amazonFulfillment === 'dba' ? option.dbaGte79Brl : option.fbaGte79Brl;
+                return (
+                  <option key={key} value={key}>
+                    {locale === 'pt-BR' ? option.labelPt : option.labelZh}
+                    {` · <R$79 ${fmtBrl(under, 2, locale)} / ≥R$79 ${fmtBrl(gte, 2, locale)}`}
+                  </option>
+                );
+              })}
+            </select>
+          </span>
+        </div>
+        {state.amazonFulfillment !== 'self' ? (
+          <p className="sim-note num">{`<R$79 ${fmtBrl(tierUnder, 2, locale)} · ≥R$79 ${fmtBrl(tierGte, 2, locale)}`}</p>
+        ) : null}
         <Segmented
           label={t('in.amazonPlan')}
           value={state.amazonPlan}
@@ -319,6 +395,8 @@ function ChannelOptions({ state, set }: { state: SimState; set: Patch }) {
 function CostFields({ state, set, cnyBrl }: { state: SimState; set: Patch; cnyBrl: number | null }) {
   const { locale, t } = useI18n();
   const landedRmb = state.purchaseCostRmb + state.firstMileRmb;
+  const platformFee = resolvePlatformFee(state.channel, state.sellingPriceBrl, channelFeeOptions(state));
+  const lastMileHint = platformFee.usesPlatformFulfillmentFreight ? t('in.lastMileMutex') : undefined;
   return (
     <fieldset className="sim-group">
       <legend>{t('in.costs')}</legend>
@@ -326,7 +404,7 @@ function CostFields({ state, set, cnyBrl }: { state: SimState; set: Patch; cnyBr
         <>
           <NumField id="sim-purchase" label={t('in.purchase')} unit="¥" value={state.purchaseCostRmb} onChange={v => set({ purchaseCostRmb: v })} />
           <NumField id="sim-first-mile" label={t('in.firstMile')} unit="¥" value={state.firstMileRmb} onChange={v => set({ firstMileRmb: v })} />
-          <NumField id="sim-last-mile" label={t('in.lastMile')} unit="R$" value={state.lastMileBrl} onChange={v => set({ lastMileBrl: v })} />
+          <NumField id="sim-last-mile" label={t('in.lastMile')} unit="R$" value={state.lastMileBrl} hint={lastMileHint} onChange={v => set({ lastMileBrl: v })} />
           <NumField
             id="sim-vet"
             label={t('in.vet')}
@@ -344,16 +422,41 @@ function CostFields({ state, set, cnyBrl }: { state: SimState; set: Patch; cnyBr
       ) : (
         <>
           <NumField id="sim-local-cost" label={t('in.localCost')} unit="R$" value={state.localCostBrl} onChange={v => set({ localCostBrl: v })} />
-          <NumField id="sim-last-mile" label={t('in.lastMile')} unit="R$" value={state.lastMileBrl} onChange={v => set({ lastMileBrl: v })} />
+          <NumField id="sim-last-mile" label={t('in.lastMile')} unit="R$" value={state.lastMileBrl} hint={lastMileHint} onChange={v => set({ lastMileBrl: v })} />
         </>
       )}
     </fieldset>
   );
 }
 
-function TaxFields({ state, set }: { state: SimState; set: Patch }) {
+function InterstateTaxFields({ state, set, idPrefix }: { state: SimState; set: Patch; idPrefix: string }) {
   const { locale, t } = useI18n();
   const difal = computeDifalPct(state.originUf, state.destUf, state.goodsOrigin);
+  return (
+    <>
+      <UfSelect id={`${idPrefix}-origin-uf`} label={t('in.originUf')} value={state.originUf} hint={uf => `ICMS ${fmtPct(STATE_INTERNAL_ICMS_PCT[uf], 1, locale)}`} onChange={originUf => set({ originUf })} />
+      <UfSelect id={`${idPrefix}-dest-uf`} label={t('in.destUf')} value={state.destUf} hint={uf => `ICMS ${fmtPct(STATE_INTERNAL_ICMS_PCT[uf], 1, locale)}`} onChange={destUf => set({ destUf })} />
+      <Segmented
+        label={t('in.goodsOrigin')}
+        value={state.goodsOrigin}
+        options={[
+          { value: 'imported', label: t('in.goodsImported') },
+          { value: 'domestic', label: t('in.goodsDomestic') },
+        ]}
+        onChange={goodsOrigin => set({ goodsOrigin })}
+      />
+      <p className="sim-note">
+        {t('in.difalNow', { pct: fmtPct(difal, 1, locale) })}
+        <TermTip term="DIFAL">{t('tip.difal', { pct: fmtPct(difal, 1, locale) })}</TermTip>
+      </p>
+    </>
+  );
+}
+
+function TaxFields({ state, set }: { state: SimState; set: Patch }) {
+  const { locale, t } = useI18n();
+  const proActive = state.taxKind === 'local_lucro_real' || state.simplesBracket !== null || state.icmsStPct > 0 || state.capitalCostPct > 0;
+  const bracketEntries = Object.entries(SIMPLES_ANEXO_I_BRACKETS) as Array<[SimplesBracketKey, (typeof SIMPLES_ANEXO_I_BRACKETS)[SimplesBracketKey]]>;
   return (
     <fieldset className="sim-group">
       <legend>{t('in.tax')}</legend>
@@ -384,29 +487,11 @@ function TaxFields({ state, set }: { state: SimState; set: Patch }) {
             max={19}
             step={0.5}
             value={state.simplesRatePct}
-            onChange={event => set({ simplesRatePct: Number(event.target.value) })}
+            onChange={event => set({ simplesRatePct: Number(event.target.value), simplesBracket: null })}
           />
         </div>
       ) : null}
-      {state.taxKind === 'local_lucro_presumido' ? (
-        <>
-          <UfSelect id="sim-origin-uf" label={t('in.originUf')} value={state.originUf} hint={uf => `ICMS ${fmtPct(STATE_INTERNAL_ICMS_PCT[uf], 1, locale)}`} onChange={originUf => set({ originUf })} />
-          <UfSelect id="sim-dest-uf" label={t('in.destUf')} value={state.destUf} hint={uf => `ICMS ${fmtPct(STATE_INTERNAL_ICMS_PCT[uf], 1, locale)}`} onChange={destUf => set({ destUf })} />
-          <Segmented
-            label={t('in.goodsOrigin')}
-            value={state.goodsOrigin}
-            options={[
-              { value: 'imported', label: t('in.goodsImported') },
-              { value: 'domestic', label: t('in.goodsDomestic') },
-            ]}
-            onChange={goodsOrigin => set({ goodsOrigin })}
-          />
-          <p className="sim-note">
-            {t('in.difalNow', { pct: fmtPct(difal, 1, locale) })}
-            <TermTip term="DIFAL">{t('tip.difal', { pct: fmtPct(difal, 1, locale) })}</TermTip>
-          </p>
-        </>
-      ) : null}
+      {state.taxKind === 'local_lucro_presumido' ? <InterstateTaxFields state={state} set={set} idPrefix="sim" /> : null}
       {state.taxKind === 'remessa_conforme' ? (
         <>
           <UfSelect
@@ -438,6 +523,50 @@ function TaxFields({ state, set }: { state: SimState; set: Patch }) {
           </p>
         </>
       ) : null}
+
+      <details className="sim-group sim-pro-tax">
+        <summary>
+          {t('pro.title')}
+          {proActive ? <span className="sim-badge">{t('pro.active')}</span> : null}
+        </summary>
+        <div className="sim-pro-tax__section">
+          <h3>{t('pro.simplesTitle')}</h3>
+          <div className="sim-pills sim-pills--compact" role="group" aria-label={t('pro.simplesTitle')}>
+            {bracketEntries.map(([key, bracket]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={state.simplesBracket === key}
+                onClick={() => set({ taxKind: 'local_simples', simplesRatePct: bracket.effectiveRatePct, simplesBracket: key })}
+              >
+                {locale === 'pt-BR' ? bracket.labelPt : bracket.labelZh} · {fmtPct(bracket.effectiveRatePct, 1, locale)}
+              </button>
+            ))}
+          </div>
+          <p className="sim-note">{t('pro.simplesHint')}</p>
+        </div>
+
+        <div className="sim-pro-tax__section">
+          <h3>{t('pro.lucroRealTitle')}</h3>
+          <p className="sim-note">{t('pro.lucroRealHint')}</p>
+          <button
+            type="button"
+            className={state.taxKind === 'local_lucro_real' ? 'btn btn--solid' : 'btn'}
+            aria-pressed={state.taxKind === 'local_lucro_real'}
+            onClick={() => set(state.taxKind === 'local_lucro_real' ? { taxKind: 'local_simples' } : { taxKind: 'local_lucro_real' })}
+          >
+            {state.taxKind === 'local_lucro_real' ? t('pro.lucroRealOff') : t('pro.lucroRealOn')}
+          </button>
+          {state.taxKind === 'local_lucro_real' ? <InterstateTaxFields state={state} set={set} idPrefix="sim-real" /> : null}
+        </div>
+
+        <div className="sim-pro-tax__section sim-pro-tax__grid">
+          <NumField id="sim-icms-st" label={t('pro.icmsSt')} unit="%" step={0.1} max={30} value={state.icmsStPct} onChange={v => set({ icmsStPct: v })} />
+          <NumField id="sim-capital-cost" label={t('pro.capitalCost')} unit="%" step={0.1} max={100} value={state.capitalCostPct} onChange={v => set({ capitalCostPct: v })} />
+          <p className="sim-note">{t('pro.capitalHint')}</p>
+        </div>
+        <p className="sim-note sim-pro-tax__reform">{t('pro.reform')}</p>
+      </details>
     </fieldset>
   );
 }
@@ -454,74 +583,38 @@ function AdsFields({ state, set }: { state: SimState; set: Patch }) {
   );
 }
 
-// Category reference prices and, with a private overlay, the tenant's measured SKU costs.
-function Reference({ state, set, cnyBrl }: { state: SimState; set: Patch; cnyBrl: number | null }) {
-  const [catalog, factors] = useSnapshots('catalog', 'factors');
+// With a private overlay, the tenant's measured SKU costs stay available without the stale public category-price dropdown.
+function PrivatePrefill({ state, set, cnyBrl }: { state: SimState; set: Patch; cnyBrl: number | null }) {
   const { overlay } = useOverlay();
   const { params } = useLocation();
-  const { locale, t } = useI18n();
-  const bands = catalog.categoryPriceBands;
-  const labels = useMemo(() => new Map(factors.opportunityBoard.map(e => [e.conceptKey, e.label])), [factors]);
-  const conceptKey = bands.some(b => b.conceptKey === params.get('c')) ? params.get('c')! : (bands[0]?.conceptKey ?? '');
-  const band = bands.find(b => b.conceptKey === conceptKey) ?? null;
+  const { t } = useI18n();
+  const firstConceptKey = overlay?.skuEconomics.find(row => row.conceptKey)?.conceptKey ?? '';
+  const conceptKey = params.get('c') ?? firstConceptKey;
   const prefill = simulatorPrefill(conceptKey, overlay);
-  const bandLabel = (b: CategoryPriceBand) => (locale === 'pt-BR' ? (labels.get(b.conceptKey) ?? b.conceptKey) : b.labelZh);
-  if (!bands.length && !prefill) return null;
+  if (!prefill) return null;
   return (
-    <details className="sim-group sim-ref">
-      <summary>{t('ref.title')}</summary>
-      {bands.length ? (
-        <>
-          <label className="visually-hidden" htmlFor="sim-concept">
-            {t('ref.category')}
-          </label>
-          <select id="sim-concept" value={conceptKey} onChange={event => setParam('c', event.target.value, { replace: true })}>
-            {bands.map(b => (
-              <option key={b.conceptKey} value={b.conceptKey}>
-                {bandLabel(b)} · n={b.sampleCount}
-              </option>
-            ))}
-          </select>
-        </>
-      ) : null}
-      {band ? (
-        <div className="sim-ref__band">
-          {([
-            ['P25', band.p25Brl],
-            [t('ref.median'), band.medianBrl],
-            ['P75', band.p75Brl],
-          ] as const).map(([label, value]) => (
-            <button key={label} type="button" className="chip" onClick={() => set({ sellingPriceBrl: value })}>
-              {label} <span className="num">{fmtBrl(value, 2, locale)}</span>
-            </button>
-          ))}
-        </div>
-      ) : null}
-      {prefill ? (
-        <div className="prefill">
-          <span>
-            {t('ref.private')} · <b>{prefill.source.tenantLabel}</b>
-          </span>
-          <button
-            type="button"
-            className="btn btn--solid"
-            onClick={() =>
-              set({
-                ...(state.mode === 'cn_crossborder'
-                  ? { purchaseCostRmb: prefill.purchaseCostRmb, firstMileRmb: 0 }
-                  : cnyBrl !== null
-                    ? { localCostBrl: Math.round(prefill.purchaseCostRmb * cnyBrl * 100) / 100 }
-                    : {}),
-                returnRatePct: prefill.returnRatePct,
-                affiliateCommissionPct: prefill.affiliateCommissionPct,
-              })
-            }
-          >
-            {t('ref.apply')}
-          </button>
-        </div>
-      ) : null}
-    </details>
+    <div className="prefill">
+      <span>
+        {t('ref.private')} · <b>{prefill.source.tenantLabel}</b>
+      </span>
+      <button
+        type="button"
+        className="btn btn--solid"
+        onClick={() =>
+          set({
+            ...(state.mode === 'cn_crossborder'
+              ? { purchaseCostRmb: prefill.purchaseCostRmb, firstMileRmb: 0 }
+              : cnyBrl !== null
+                ? { localCostBrl: Math.round(prefill.purchaseCostRmb * cnyBrl * 100) / 100 }
+                : {}),
+            returnRatePct: prefill.returnRatePct,
+            affiliateCommissionPct: prefill.affiliateCommissionPct,
+          })
+        }
+      >
+        {t('ref.apply')}
+      </button>
+    </div>
   );
 }
 
@@ -588,6 +681,7 @@ function HeroVerdict({ result }: { result: OrderEconomicsResult }) {
 function cliffReason(alert: PriceCliffAlert): I18nKey {
   const at = Math.round(alert.cliffPriceBrl * 100) / 100;
   if (alert.channel === 'mercadolivre' && at === 79) return 'cliff.reason.ml';
+  if (alert.channel === 'amazon_br' && at === 79) return 'cliff.reason.amazon';
   if (alert.channel === 'shopee_br' && [80, 100, 200].includes(at)) return 'cliff.reason.shopee';
   if (alert.channel === 'tiktok_shop_br' && at === 50) return 'cliff.reason.tiktok';
   if (alert.channel === 'tiktok_shop_br') return 'cliff.reason.sfp';
@@ -647,8 +741,9 @@ function ChannelCompare({ rows, state, set }: { rows: readonly OrderEconomicsRes
     <section className="panel sim-compare">
       <header className="panel__head">
         <h2>{t('cmp.title', { price: fmtBrl(state.sellingPriceBrl, 2, locale) })}</h2>
+        <AffiliatePresetPills state={state} set={set} compact />
       </header>
-      <div className="table-scroll">
+      <div className="table-scroll" role="region" aria-label={t('cmp.title', { price: fmtBrl(state.sellingPriceBrl, 2, locale) })} tabIndex={0}>
         <table className="data-table channels">
           <thead>
             <tr>
@@ -669,6 +764,13 @@ function ChannelCompare({ rows, state, set }: { rows: readonly OrderEconomicsRes
                     <button type="button" className="link-btn" aria-pressed={state.channel === r.channel}>
                       {CHANNEL_NAME[r.channel]}
                     </button>
+                    {r.channel === 'tiktok_shop_br' ? (
+                      <span className="sim-affbadge">
+                        {state.affiliateCommissionPct === 0
+                          ? t('cmp.affiliateOrganicBadge')
+                          : t('cmp.affiliateCreatorBadge', { pct: fmtPct(state.affiliateCommissionPct, 0, locale) })}
+                      </span>
+                    ) : null}
                   </td>
                   <td className="r num">{feeText(r.channel, state, locale, t)}</td>
                   {blocked ? (
@@ -692,6 +794,69 @@ function ChannelCompare({ rows, state, set }: { rows: readonly OrderEconomicsRes
         </table>
       </div>
       <p className="sim-note">{state.affiliateCommissionPct > 0 ? t('cmp.affiliateNote', { pct: fmtPct(state.affiliateCommissionPct, 1, locale) }) : t('cmp.clickNote')}</p>
+    </section>
+  );
+}
+
+function KitMetric({ label, value, tone }: { label: string; value: string; tone?: 'pos' | 'neg' }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd className={tone === 'pos' ? 'sim-pos' : tone === 'neg' ? 'sim-neg' : undefined}>{value}</dd>
+    </div>
+  );
+}
+
+function KitCard({ row, locale, t }: { row: KitComparisonRow; locale: Locale; t: Translate }) {
+  const metrics = [
+    { label: t('kit.net'), value: fmtBrl(row.netProfitBrl, 2, locale), tone: row.netProfitBrl > 0 ? 'pos' as const : 'neg' as const },
+    { label: t('kit.perUnit'), value: fmtBrl(row.profitPerUnitBrl, 2, locale), tone: row.profitPerUnitBrl > 0 ? 'pos' as const : 'neg' as const },
+    { label: t('kit.margin'), value: fmtPct(row.netMarginPct, 1, locale) },
+    { label: t('kit.cpa'), value: fmtBrl(row.maxCpaBrl, 2, locale) },
+    { label: t('kit.fixed'), value: fmtBrl(row.fixedFeePerUnitBrl, 2, locale) },
+    { label: t('kit.freight'), value: fmtBrl(row.lastMilePerUnitBrl, 2, locale) },
+  ];
+  return (
+    <article className={`kit-card kit-card--${row.health}`}>
+      <header>
+        <h3>{t('kit.units', { count: row.units })}</h3>
+        {row.cliffAlert ? (
+          <span className="sim-badge kit-card__warn">{t('kit.cliff', { count: row.units, cliff: fmtBrl(row.cliffAlert.cliffPriceBrl, 2, locale) })}</span>
+        ) : null}
+      </header>
+      <div className="kit-card__price num">{fmtBrl(row.kitPriceBrl, 2, locale)}</div>
+      <span className="kit-card__price-label">{t('kit.price')}</span>
+      <dl>
+        {metrics.map(metric => <KitMetric key={metric.label} label={metric.label} value={metric.value} tone={metric.tone} />)}
+      </dl>
+    </article>
+  );
+}
+
+function KitCompare({ input, state, set }: { input: OrderEconomicsInput; state: SimState; set: Patch }) {
+  const { locale, t } = useI18n();
+  const rows = computeKitComparison(state.channel, input, { bundleDiscountPct: state.kitDiscountPct });
+  if (rows.length === 0) return null;
+  const discounts = [
+    { value: 0, label: t('kit.discount0') },
+    { value: 5, label: t('kit.discount5') },
+    { value: 10, label: t('kit.discount10') },
+  ];
+  return (
+    <section className="panel kit-compare">
+      <header className="panel__head">
+        <h2>{t('kit.title')}</h2>
+        <div className="sim-affpresets sim-affpresets--compact" role="group" aria-label={t('kit.discount')}>
+          {discounts.map(option => (
+            <button key={option.value} type="button" aria-pressed={state.kitDiscountPct === option.value} onClick={() => set({ kitDiscountPct: option.value })}>
+              {option.label}
+            </button>
+          ))}
+        </div>
+      </header>
+      <div className="kit-grid">
+        {rows.map(row => <KitCard key={row.units} row={row} locale={locale} t={t} />)}
+      </div>
     </section>
   );
 }
@@ -760,10 +925,16 @@ export default function Simulator() {
   const rows = input ? compareChannels(input) : [];
   const alerts = input ? detectPriceCliffs(state.channel, input) : [];
 
+  const rawCnySource = latest.cnyBrlSource ?? 'frankfurter_ecb_cross';
+  const cnySourceLabel = rawCnySource === 'frankfurter_ecb_cross' || rawCnySource === 'bcb_cross_rate' || rawCnySource === 'frankfurter_ecb_fallback'
+    ? t(`fx.src.${rawCnySource}` as I18nKey)
+    : rawCnySource;
+  const impliedUsdCny = latest.impliedUsdCny ?? (latest.usdBrl !== null && cnyBrl !== null && cnyBrl > 0 ? latest.usdBrl / cnyBrl : null);
   const fxSource = t('fx.source', {
     ptaxDate: latest.usdBrlDate ?? '—',
-    cnySource: latest.cnyBrlSource ?? 'ECB',
+    cnySource: cnySourceLabel,
     cnyDate: latest.cnyBrlDate ?? latest.usdBrlDate ?? '—',
+    impliedUsdCny: fmtNumber(impliedUsdCny, 2, locale),
   });
 
   return (
@@ -791,11 +962,7 @@ export default function Simulator() {
           <CostFields state={state} set={set} cnyBrl={cnyBrl} />
           <TaxFields state={state} set={set} />
           <AdsFields state={state} set={set} />
-          <DataBoundary label="catalog">
-            <Suspense fallback={null}>
-              <Reference state={state} set={set} cnyBrl={cnyBrl} />
-            </Suspense>
-          </DataBoundary>
+          <PrivatePrefill state={state} set={set} cnyBrl={cnyBrl} />
         </form>
 
         <div className="sim-verdict">
@@ -819,6 +986,7 @@ export default function Simulator() {
         {result ? (
           <div className="sim-details">
             <ChannelCompare rows={rows} state={state} set={set} />
+            {input ? <KitCompare input={input} state={state} set={set} /> : null}
             <CostStack result={result} />
           </div>
         ) : null}

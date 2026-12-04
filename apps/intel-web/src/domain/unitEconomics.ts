@@ -107,6 +107,7 @@ export function computeUnitEconomics(input: UnitEconomicsInput): UnitEconomicsRe
 
 export type SalesChannel = Exclude<CommerceChannel, 'other'>;
 export const SALES_CHANNELS = ['tiktok_shop_br', 'mercadolivre', 'shopee_br', 'amazon_br'] as const satisfies readonly SalesChannel[];
+export const TIKTOK_AFFILIATE_PRESETS = [0, 12, 20] as const;
 
 export type RemessaPriceBasis = 'tax_exclusive' | 'tax_inclusive';
 
@@ -134,16 +135,45 @@ export interface LocalLucroPresumidoTaxInput {
   netOriginIcmsPct?: number;
 }
 
-export type LocalTaxRegimeInput = LocalSimplesTaxInput | LocalLucroPresumidoTaxInput;
+export interface LocalLucroRealTaxInput {
+  kind: 'local_lucro_real';
+  originUf?: BrazilUfCode;
+  destUf: BrazilUfCode;
+  goodsOrigin?: GoodsOrigin;
+  pisCofinsGrossPct?: number;
+  pisCofinsCreditOnGoods?: boolean;
+  irpjCsllOnProfitPct?: number;
+  netOriginIcmsPct?: number;
+}
+
+export type LocalTaxRegimeInput = LocalSimplesTaxInput | LocalLucroPresumidoTaxInput | LocalLucroRealTaxInput;
 export type TaxRegimeInput = RemessaConformeTaxInput | LocalTaxRegimeInput;
 
+export type SimplesBracketKey = 'faixa_1' | 'faixa_2' | 'faixa_3' | 'faixa_4' | 'faixa_5' | 'faixa_6';
+export const SIMPLES_ANEXO_I_BRACKETS: Record<SimplesBracketKey, { labelZh: string; labelPt: string; upToAnnualRevenueBrl: number; effectiveRatePct: number }> = {
+  faixa_1: { labelZh: '第 1 档 · 年营收 ≤ R$180k', labelPt: 'Faixa 1 · RBT12 até R$180 mil', upToAnnualRevenueBrl: 180_000, effectiveRatePct: 4 },
+  faixa_2: { labelZh: '第 2 档 · R$180k–360k', labelPt: 'Faixa 2 · R$180–360 mil', upToAnnualRevenueBrl: 360_000, effectiveRatePct: 5.5 },
+  faixa_3: { labelZh: '第 3 档 · R$360k–720k', labelPt: 'Faixa 3 · R$360–720 mil', upToAnnualRevenueBrl: 720_000, effectiveRatePct: 7.8 },
+  faixa_4: { labelZh: '第 4 档 · R$720k–1.8M', labelPt: 'Faixa 4 · R$720 mil–1,8 mi', upToAnnualRevenueBrl: 1_800_000, effectiveRatePct: 9.5 },
+  faixa_5: { labelZh: '第 5 档 · R$1.8M–3.6M', labelPt: 'Faixa 5 · R$1,8–3,6 mi', upToAnnualRevenueBrl: 3_600_000, effectiveRatePct: 12.5 },
+  faixa_6: { labelZh: '第 6 档 · R$3.6M–4.8M', labelPt: 'Faixa 6 · R$3,6–4,8 mi', upToAnnualRevenueBrl: 4_800_000, effectiveRatePct: 16.5 },
+};
+
 export type MlWeightTierKey = 'up_to_300g' | '300g_to_500g' | '500g_to_1kg' | '1kg_to_2kg' | '2kg_to_5kg';
-export const ML_FREE_SHIPPING_WEIGHT_TIERS: Record<MlWeightTierKey, { labelZh: string; labelPt: string; surchargeBrl: number }> = {
-  up_to_300g: { labelZh: '≤ 300g（轻小件）', labelPt: 'Até 300g', surchargeBrl: 16.9 },
-  '300g_to_500g': { labelZh: '300g–500g（标准标品）', labelPt: '300g–500g', surchargeBrl: 18.9 },
-  '500g_to_1kg': { labelZh: '500g–1kg', labelPt: '500g–1kg', surchargeBrl: 21.9 },
-  '1kg_to_2kg': { labelZh: '1kg–2kg', labelPt: '1kg–2kg', surchargeBrl: 25.9 },
-  '2kg_to_5kg': { labelZh: '2kg–5kg', labelPt: '2kg–5kg', surchargeBrl: 32.9 },
+export const ML_FREE_SHIPPING_WEIGHT_TIERS: Record<MlWeightTierKey, { labelZh: string; labelPt: string; under79EnviosBrl: number; surchargeBrl: number }> = {
+  up_to_300g: { labelZh: '≤ 300g（轻小件）', labelPt: 'Até 300g', under79EnviosBrl: 5.65, surchargeBrl: 16.9 },
+  '300g_to_500g': { labelZh: '300g–500g（标准标品）', labelPt: '300g–500g', under79EnviosBrl: 6.25, surchargeBrl: 18.9 },
+  '500g_to_1kg': { labelZh: '500g–1kg', labelPt: '500g–1kg', under79EnviosBrl: 6.95, surchargeBrl: 21.9 },
+  '1kg_to_2kg': { labelZh: '1kg–2kg', labelPt: '1kg–2kg', under79EnviosBrl: 7.95, surchargeBrl: 25.9 },
+  '2kg_to_5kg': { labelZh: '2kg–5kg', labelPt: '2kg–5kg', under79EnviosBrl: 9.95, surchargeBrl: 32.9 },
+};
+
+export type AmazonWeightTierKey = 'up_to_250g' | '250g_to_500g' | '500g_to_1kg' | '1kg_to_2kg';
+export const AMAZON_FULFILLMENT_WEIGHT_TIERS: Record<AmazonWeightTierKey, { labelZh: string; labelPt: string; fbaUnder79Brl: number; fbaGte79Brl: number; dbaUnder79Brl: number; dbaGte79Brl: number }> = {
+  up_to_250g: { labelZh: '≤ 250g（轻小件）', labelPt: 'Até 250g', fbaUnder79Brl: 5.65, fbaGte79Brl: 10.05, dbaUnder79Brl: 5.95, dbaGte79Brl: 11.25 },
+  '250g_to_500g': { labelZh: '250g–500g（标准轻小件）', labelPt: '250g–500g', fbaUnder79Brl: 6.05, fbaGte79Brl: 12.45, dbaUnder79Brl: 6.45, dbaGte79Brl: 13.45 },
+  '500g_to_1kg': { labelZh: '500g–1kg', labelPt: '500g–1kg', fbaUnder79Brl: 6.95, fbaGte79Brl: 15.55, dbaUnder79Brl: 7.45, dbaGte79Brl: 16.55 },
+  '1kg_to_2kg': { labelZh: '1kg–2kg', labelPt: '1kg–2kg', fbaUnder79Brl: 8.45, fbaGte79Brl: 19.95, dbaUnder79Brl: 8.95, dbaGte79Brl: 20.95 },
 };
 
 export interface ChannelFeeOptions {
@@ -152,9 +182,12 @@ export interface ChannelFeeOptions {
   mlCommissionPct?: number;
   mlFulfillment?: 'full' | 'coleta' | 'agencia' | 'flex' | 'self';
   mlFreeShippingSurchargeBrl?: number;
+  mlUnder79EnviosBrl?: number;
   mlWeightTier?: MlWeightTierKey;
   amazonPlan?: 'professional' | 'individual';
   amazonCommissionPct?: number;
+  amazonFulfillment?: 'fba' | 'dba' | 'self';
+  amazonWeightTier?: AmazonWeightTierKey;
 }
 
 export interface PlatformFeeResolution {
@@ -163,6 +196,8 @@ export interface PlatformFeeResolution {
   fixedFeeBrl: number;
   shippingProgramFeeBrl: number;
   mlFreeShippingSurchargeBrl: number;
+  platformFulfillmentFreightBrl: number;
+  usesPlatformFulfillmentFreight: boolean;
 }
 
 function boundedOverride(value: number | undefined, fallback: number, min: number, max: number): number {
@@ -179,38 +214,75 @@ export function resolvePlatformFee(channel: SalesChannel, sellingPriceBrl: numbe
         : price < 200
           ? { commissionPct: 14, fixedFeeBrl: 20 }
           : { commissionPct: 14, fixedFeeBrl: 26 };
-    return { channel, ...tier, shippingProgramFeeBrl: 0, mlFreeShippingSurchargeBrl: 0 };
+    return { channel, ...tier, shippingProgramFeeBrl: 0, mlFreeShippingSurchargeBrl: 0, platformFulfillmentFreightBrl: 0, usesPlatformFulfillmentFreight: false };
   }
   if (channel === 'tiktok_shop_br') {
     const tier = price < 50 ? { commissionPct: 10, fixedFeeBrl: 4 } : { commissionPct: 6, fixedFeeBrl: 6 };
     const shippingProgramFeeBrl = options.tiktokShippingProgramEnabled === false ? 0 : Math.min(50, price * 0.06);
-    return { channel, ...tier, shippingProgramFeeBrl, mlFreeShippingSurchargeBrl: 0 };
+    return { channel, ...tier, shippingProgramFeeBrl, mlFreeShippingSurchargeBrl: 0, platformFulfillmentFreightBrl: 0, usesPlatformFulfillmentFreight: false };
   }
   if (channel === 'mercadolivre') {
     const plan = options.mlPlan ?? 'classico';
     const commissionPct = boundedOverride(options.mlCommissionPct, plan === 'premium' ? 17 : 12, 10, 19);
     const fulfillment = options.mlFulfillment ?? 'full';
-    const fixedFeeBrl = (fulfillment === 'flex' || fulfillment === 'self') && price < 79 ? 6.75 : 0;
-    const surcharge = options.mlFreeShippingSurchargeBrl ?? ML_FREE_SHIPPING_WEIGHT_TIERS[options.mlWeightTier ?? '300g_to_500g'].surchargeBrl;
+    const isFullOrColeta = fulfillment === 'full' || fulfillment === 'coleta' || fulfillment === 'agencia';
+    const tier = ML_FREE_SHIPPING_WEIGHT_TIERS[options.mlWeightTier ?? '300g_to_500g'];
+    if (price >= 79) {
+      const surcharge = Math.max(0, options.mlFreeShippingSurchargeBrl ?? tier.surchargeBrl);
+      return {
+        channel,
+        commissionPct,
+        fixedFeeBrl: 0,
+        shippingProgramFeeBrl: 0,
+        mlFreeShippingSurchargeBrl: surcharge,
+        platformFulfillmentFreightBrl: surcharge,
+        usesPlatformFulfillmentFreight: true,
+      };
+    }
+    if (isFullOrColeta) {
+      const envios = Math.max(0, options.mlUnder79EnviosBrl ?? tier.under79EnviosBrl);
+      return {
+        channel,
+        commissionPct,
+        fixedFeeBrl: 0,
+        shippingProgramFeeBrl: 0,
+        mlFreeShippingSurchargeBrl: 0,
+        platformFulfillmentFreightBrl: envios,
+        usesPlatformFulfillmentFreight: true,
+      };
+    }
     return {
       channel,
       commissionPct,
-      fixedFeeBrl,
+      fixedFeeBrl: 6.75,
       shippingProgramFeeBrl: 0,
-      mlFreeShippingSurchargeBrl: price >= 79 ? Math.max(0, surcharge) : 0,
+      mlFreeShippingSurchargeBrl: 0,
+      platformFulfillmentFreightBrl: 0,
+      usesPlatformFulfillmentFreight: false,
     };
   }
   if (channel === 'amazon_br') {
+    const fulfillment = options.amazonFulfillment ?? 'fba';
+    const tier = AMAZON_FULFILLMENT_WEIGHT_TIERS[options.amazonWeightTier ?? '250g_to_500g'];
+    const platformFulfillmentFreightBrl = fulfillment === 'fba'
+      ? (price < 79 ? tier.fbaUnder79Brl : tier.fbaGte79Brl)
+      : fulfillment === 'dba'
+        ? (price < 79 ? tier.dbaUnder79Brl : tier.dbaGte79Brl)
+        : 0;
     return {
       channel,
       commissionPct: boundedOverride(options.amazonCommissionPct, 14, 0, 30),
       fixedFeeBrl: options.amazonPlan === 'individual' ? 2 : 0,
       shippingProgramFeeBrl: 0,
       mlFreeShippingSurchargeBrl: 0,
+      platformFulfillmentFreightBrl,
+      usesPlatformFulfillmentFreight: fulfillment !== 'self',
     };
   }
   throw new RangeError(`unsupported sales channel: ${String(channel)}`);
 }
+
+export const DEFAULT_REVERSE_SHIPPING_BRL = 10;
 
 export interface OrderEconomicsSharedInput {
   sellingPriceBrl: number;
@@ -220,6 +292,8 @@ export interface OrderEconomicsSharedInput {
   reverseShippingCostBrl?: number;
   affiliateCommissionPct?: number;
   acosPct?: number;
+  icmsStPct?: number;
+  capitalCostPct?: number;
   channelFeeOptions?: ChannelFeeOptions;
 }
 
@@ -251,6 +325,7 @@ export interface OrderCostStack {
   adSpendBrl: number;
   vetFxLossBrl: number;
   returnsLossBrl: number;
+  capitalCostBrl: number;
 }
 
 export interface ReturnSunkBreakdown {
@@ -261,7 +336,12 @@ export interface ReturnSunkBreakdown {
   reverseShippingBrl: number;
 }
 
-export interface RemessaConformeTaxBreakdown {
+export interface TaxIcmsStBreakdownFields {
+  icmsStPct: number;
+  icmsStBrl: number;
+}
+
+export interface RemessaConformeTaxBreakdown extends TaxIcmsStBreakdownFields {
   kind: 'remessa_conforme';
   priceBasis: RemessaPriceBasis;
   destUf: BrazilUfCode;
@@ -276,14 +356,14 @@ export interface RemessaConformeTaxBreakdown {
   buyerCheckoutTotalBrl: number;
 }
 
-export interface LocalSimplesTaxBreakdown {
+export interface LocalSimplesTaxBreakdown extends TaxIcmsStBreakdownFields {
   kind: 'local_simples';
   simplesRatePct: number;
   difalPct: 0;
   sellerTaxBrl: number;
 }
 
-export interface LocalLucroPresumidoTaxBreakdown {
+export interface LocalLucroPresumidoTaxBreakdown extends TaxIcmsStBreakdownFields {
   kind: 'local_lucro_presumido';
   originUf: BrazilUfCode;
   destUf: BrazilUfCode;
@@ -302,7 +382,30 @@ export interface LocalLucroPresumidoTaxBreakdown {
   sellerTaxBrl: number;
 }
 
-export type TaxBreakdown = RemessaConformeTaxBreakdown | LocalSimplesTaxBreakdown | LocalLucroPresumidoTaxBreakdown;
+export interface LocalLucroRealTaxBreakdown extends TaxIcmsStBreakdownFields {
+  kind: 'local_lucro_real';
+  originUf: BrazilUfCode;
+  destUf: BrazilUfCode;
+  goodsOrigin: GoodsOrigin;
+  pisCofinsGrossPct: number;
+  pisCofinsGrossBrl: number;
+  pisCofinsCreditOnGoods: boolean;
+  pisCofinsCreditBrl: number;
+  pisCofinsBrl: number;
+  irpjCsllOnProfitPct: number;
+  preIncomeTaxProfitBrl: number;
+  irpjCsllBrl: number;
+  difalPct: number;
+  difalBrl: number;
+  interstateIcmsPct: 4 | 7 | 12 | null;
+  destInternalIcmsPct: number;
+  netOriginIcmsPct: number;
+  netOriginIcmsBrl: number;
+  revenueTaxBrl: number;
+  sellerTaxBrl: number;
+}
+
+export type TaxBreakdown = RemessaConformeTaxBreakdown | LocalSimplesTaxBreakdown | LocalLucroPresumidoTaxBreakdown | LocalLucroRealTaxBreakdown;
 
 export interface OrderEconomicsResult {
   channel: SalesChannel;
@@ -334,6 +437,12 @@ interface TaxComputation {
   buyerCheckoutTotalBrl: number;
 }
 
+interface TaxComputationContext {
+  goodsBrl: number;
+  nonTaxCostBrl: number;
+  icmsStPct: number;
+}
+
 function nonNegativeOrNull(value: number | undefined, fallback: number): number | null {
   const resolved = value ?? fallback;
   return Number.isFinite(resolved) ? Math.max(0, resolved) : null;
@@ -349,7 +458,7 @@ function remessaIcmsPct(tax: RemessaConformeTaxInput): number | null {
   return Number.isFinite(pctValue) && pctValue > 0 && pctValue < 100 ? pctValue : null;
 }
 
-function computeRemessaConformeTax(tax: RemessaConformeTaxInput, price: number): TaxComputation | null {
+function computeRemessaConformeTax(tax: RemessaConformeTaxInput, price: number, realizedRevenueBrl: number, context: TaxComputationContext): TaxComputation | null {
   if (!Number.isFinite(tax.usdBrl) || tax.usdBrl <= 0) return null;
   const icmsPct = remessaIcmsPct(tax);
   if (icmsPct === null) return null;
@@ -382,7 +491,9 @@ function computeRemessaConformeTax(tax: RemessaConformeTaxInput, price: number):
   }
 
   const remessaTaxBrl = iiBrl + icmsBrl;
-  const sellerTaxBrl = priceBasis === 'tax_inclusive' ? remessaTaxBrl : 0;
+  const regimeSellerTaxBrl = priceBasis === 'tax_inclusive' ? remessaTaxBrl : 0;
+  const icmsStBrl = realizedRevenueBrl * (context.icmsStPct / 100);
+  const sellerTaxBrl = regimeSellerTaxBrl + icmsStBrl;
   const buyerCheckoutTotalBrl = priceBasis === 'tax_inclusive'
     ? checkoutMerchandiseAndFreightBrl
     : checkoutMerchandiseAndFreightBrl + remessaTaxBrl;
@@ -402,6 +513,8 @@ function computeRemessaConformeTax(tax: RemessaConformeTaxInput, price: number):
       remessaTaxBrl,
       sellerTaxBrl,
       buyerCheckoutTotalBrl,
+      icmsStPct: context.icmsStPct,
+      icmsStBrl,
     },
   };
 }
@@ -411,15 +524,17 @@ function computeLocalTax(
   tax: LocalTaxRegimeInput,
   price: number,
   realizedRevenueBrl: number,
+  context: TaxComputationContext,
 ): TaxComputation | null {
   if (tax.kind === 'local_simples') {
     if (tax.simplesRatePct !== undefined && (!Number.isFinite(tax.simplesRatePct) || tax.simplesRatePct <= 0)) return null;
     const simplesRatePct = clampNumber(tax.simplesRatePct ?? 6, 4, 19);
-    const sellerTaxBrl = realizedRevenueBrl * (simplesRatePct / 100);
+    const icmsStBrl = realizedRevenueBrl * (context.icmsStPct / 100);
+    const sellerTaxBrl = realizedRevenueBrl * (simplesRatePct / 100) + icmsStBrl;
     return {
       sellerTaxBrl,
       buyerCheckoutTotalBrl: price,
-      breakdown: { kind: 'local_simples', simplesRatePct, difalPct: 0, sellerTaxBrl },
+      breakdown: { kind: 'local_simples', simplesRatePct, difalPct: 0, sellerTaxBrl, icmsStPct: context.icmsStPct, icmsStBrl },
     };
   }
 
@@ -427,6 +542,64 @@ function computeLocalTax(
   if (!isBrazilUf(originUf) || !isBrazilUf(tax.destUf)) return null;
   const goodsOrigin = tax.goodsOrigin ?? (sellerMode === 'cn_crossborder' ? 'imported' : 'domestic');
   if (goodsOrigin !== 'imported' && goodsOrigin !== 'domestic') return null;
+
+  if (tax.kind === 'local_lucro_real') {
+    const pisCofinsGrossInput = tax.pisCofinsGrossPct ?? 9.25;
+    const irpjCsllOnProfitInput = tax.irpjCsllOnProfitPct ?? 24;
+    const netOriginIcmsInput = tax.netOriginIcmsPct ?? 0;
+    if (
+      !Number.isFinite(pisCofinsGrossInput)
+      || pisCofinsGrossInput < 0
+      || !Number.isFinite(irpjCsllOnProfitInput)
+      || irpjCsllOnProfitInput < 0
+      || !Number.isFinite(netOriginIcmsInput)
+      || netOriginIcmsInput < 0
+    ) return null;
+    const pisCofinsGrossPct = pisCofinsGrossInput;
+    const irpjCsllOnProfitPct = irpjCsllOnProfitInput;
+    const difalPctValue = computeDifalPct(originUf, tax.destUf, goodsOrigin);
+    const netOriginIcmsPct = netOriginIcmsInput;
+    const pisCofinsGrossBrl = realizedRevenueBrl * (pisCofinsGrossPct / 100);
+    const pisCofinsCreditOnGoods = tax.pisCofinsCreditOnGoods !== false;
+    const pisCofinsCreditBrl = pisCofinsCreditOnGoods ? context.goodsBrl * 0.0925 : 0;
+    const pisCofinsBrl = Math.max(0, pisCofinsGrossBrl - pisCofinsCreditBrl);
+    const difalBrl = realizedRevenueBrl * (difalPctValue / 100);
+    const netOriginIcmsBrl = realizedRevenueBrl * (netOriginIcmsPct / 100);
+    const icmsStBrl = realizedRevenueBrl * (context.icmsStPct / 100);
+    const revenueTaxBrl = pisCofinsBrl + difalBrl + netOriginIcmsBrl;
+    const preIncomeTaxProfitBrl = price - context.nonTaxCostBrl - revenueTaxBrl - icmsStBrl;
+    const irpjCsllBrl = Math.max(0, preIncomeTaxProfitBrl) * (irpjCsllOnProfitPct / 100);
+    const sellerTaxBrl = revenueTaxBrl + icmsStBrl + irpjCsllBrl;
+    return {
+      sellerTaxBrl,
+      buyerCheckoutTotalBrl: price,
+      breakdown: {
+        kind: 'local_lucro_real',
+        originUf,
+        destUf: tax.destUf,
+        goodsOrigin,
+        pisCofinsGrossPct,
+        pisCofinsGrossBrl,
+        pisCofinsCreditOnGoods,
+        pisCofinsCreditBrl,
+        pisCofinsBrl,
+        irpjCsllOnProfitPct,
+        preIncomeTaxProfitBrl,
+        irpjCsllBrl,
+        difalPct: difalPctValue,
+        difalBrl,
+        interstateIcmsPct: getInterstateIcmsPct(originUf, tax.destUf, goodsOrigin),
+        destInternalIcmsPct: STATE_INTERNAL_ICMS_PCT[tax.destUf],
+        netOriginIcmsPct,
+        netOriginIcmsBrl,
+        revenueTaxBrl,
+        sellerTaxBrl,
+        icmsStPct: context.icmsStPct,
+        icmsStBrl,
+      },
+    };
+  }
+
   const pisCofinsInput = tax.pisCofinsPct ?? 3.65;
   const irpjCsllInput = tax.irpjCsllPct ?? 2.28;
   const netOriginIcmsInput = tax.netOriginIcmsPct ?? 0;
@@ -436,7 +609,8 @@ function computeLocalTax(
   const difalPctValue = computeDifalPct(originUf, tax.destUf, goodsOrigin);
   const netOriginIcmsPct = Math.max(0, netOriginIcmsInput);
   const totalRatePct = pisCofinsPct + irpjCsllPct + difalPctValue + netOriginIcmsPct;
-  const sellerTaxBrl = realizedRevenueBrl * (totalRatePct / 100);
+  const icmsStBrl = realizedRevenueBrl * (context.icmsStPct / 100);
+  const sellerTaxBrl = realizedRevenueBrl * (totalRatePct / 100) + icmsStBrl;
   return {
     sellerTaxBrl,
     buyerCheckoutTotalBrl: price,
@@ -457,6 +631,8 @@ function computeLocalTax(
       netOriginIcmsBrl: realizedRevenueBrl * (netOriginIcmsPct / 100),
       totalRatePct,
       sellerTaxBrl,
+      icmsStPct: context.icmsStPct,
+      icmsStBrl,
     },
   };
 }
@@ -466,12 +642,13 @@ function computeTax(
   tax: TaxRegimeInput,
   price: number,
   realizedRevenueBrl: number,
+  context: TaxComputationContext,
 ): TaxComputation | null {
   if (tax.kind === 'remessa_conforme') {
-    return sellerMode === 'br_local' ? null : computeRemessaConformeTax(tax, price);
+    return sellerMode === 'br_local' ? null : computeRemessaConformeTax(tax, price, realizedRevenueBrl, context);
   }
-  if (tax.kind === 'local_simples' || tax.kind === 'local_lucro_presumido') {
-    return computeLocalTax(sellerMode, tax, price, realizedRevenueBrl);
+  if (tax.kind === 'local_simples' || tax.kind === 'local_lucro_presumido' || tax.kind === 'local_lucro_real') {
+    return computeLocalTax(sellerMode, tax, price, realizedRevenueBrl, context);
   }
   return null;
 }
@@ -497,12 +674,16 @@ function evaluateOrder(channel: SalesChannel, input: OrderEconomicsInput): Order
   const reverseShippingCostBrl = nonNegativeOrNull(input.reverseShippingCostBrl, 0);
   const affiliateCommissionPct = nonNegativeOrNull(input.affiliateCommissionPct, 0);
   const acosPct = nonNegativeOrNull(input.acosPct, 0);
+  const icmsStPct = nonNegativeOrNull(input.icmsStPct, 0);
+  const capitalCostPct = nonNegativeOrNull(input.capitalCostPct, 0);
   if (
     baseLastMileBrl === null
     || freightMultiplier === null
     || reverseShippingCostBrl === null
     || affiliateCommissionPct === null
     || acosPct === null
+    || icmsStPct === null
+    || capitalCostPct === null
     || !Number.isFinite(input.returnRatePct ?? 0)
   ) return null;
 
@@ -533,15 +714,31 @@ function evaluateOrder(channel: SalesChannel, input: OrderEconomicsInput): Order
   const kept = 1 - r;
   const realizedRevenueBrl = price * kept;
   const platformFee = resolvePlatformFee(channel, price, input.channelFeeOptions ?? {});
-  const tax = computeTax(input.sellerMode, input.tax, price, realizedRevenueBrl);
-  if (tax === null) return null;
-
-  const lastMileBrl = baseLastMileBrl * freightMultiplier + platformFee.mlFreeShippingSurchargeBrl;
+  const lastMileBrl = platformFee.usesPlatformFulfillmentFreight
+    ? platformFee.platformFulfillmentFreightBrl
+    : baseLastMileBrl * freightMultiplier;
   const platformFeeBrl = realizedRevenueBrl * (platformFee.commissionPct / 100) + platformFee.fixedFeeBrl + platformFee.shippingProgramFeeBrl;
   const affiliateFeeBrl = channel === 'tiktok_shop_br' ? realizedRevenueBrl * (affiliateCommissionPct / 100) : 0;
   const adSpendBrl = price * (acosPct / 100);
   const vetFxLossBrl = input.sellerMode === 'cn_crossborder' ? realizedRevenueBrl * (vetSpreadPct / 100) : 0;
   const returnsLossBrl = price * r + r * reverseShippingCostBrl;
+  const capitalCostBrl = (goodsBrl + firstMileBrl) * (capitalCostPct / 100);
+  const nonTaxCostBrl = goodsBrl
+    + firstMileBrl
+    + lastMileBrl
+    + platformFeeBrl
+    + affiliateFeeBrl
+    + adSpendBrl
+    + vetFxLossBrl
+    + returnsLossBrl
+    + capitalCostBrl;
+  const tax = computeTax(input.sellerMode, input.tax, price, realizedRevenueBrl, {
+    goodsBrl,
+    nonTaxCostBrl,
+    icmsStPct,
+  });
+  if (tax === null) return null;
+
   const costStack: OrderCostStack = {
     goodsBrl,
     firstMileBrl,
@@ -552,16 +749,9 @@ function evaluateOrder(channel: SalesChannel, input: OrderEconomicsInput): Order
     adSpendBrl,
     vetFxLossBrl,
     returnsLossBrl,
+    capitalCostBrl,
   };
-  const totalCostBrl = costStack.goodsBrl
-    + costStack.firstMileBrl
-    + costStack.lastMileBrl
-    + costStack.taxBrl
-    + costStack.platformFeeBrl
-    + costStack.affiliateFeeBrl
-    + costStack.adSpendBrl
-    + costStack.vetFxLossBrl
-    + costStack.returnsLossBrl;
+  const totalCostBrl = nonTaxCostBrl + costStack.taxBrl;
   const netProfitBrl = price - totalCostBrl;
   const netMarginPct = price > 0 ? (netProfitBrl / price) * 100 : null;
   const profitBeforeAdsBrl = netProfitBrl + adSpendBrl;
@@ -615,6 +805,7 @@ function platformBreakpoints(channel: SalesChannel, options: ChannelFeeOptions):
   if (channel === 'shopee_br') return [80, 100, 200];
   if (channel === 'tiktok_shop_br') return options.tiktokShippingProgramEnabled === false ? [50] : [50, 50 / 0.06];
   if (channel === 'mercadolivre') return [79];
+  if (channel === 'amazon_br') return (options.amazonFulfillment ?? 'fba') === 'self' ? [] : [79];
   return [];
 }
 
@@ -636,6 +827,26 @@ function regimeBreakpoints(channel: SalesChannel, input: OrderEconomicsInput): n
   return uniqueSortedBreakpoints(remessaThreshold === null ? values : [...values, remessaThreshold]);
 }
 
+// Profit is piecewise-linear in price inside a regime segment, but Lucro Real adds interior kinks
+// (the PIS/COFINS goods-credit floor and the IRPJ/CSLL positive-profit threshold), so pure linear
+// extrapolation can miss. Bracket the target with a doubling scan, then bisect the monotone curve.
+function bisectProfitTarget(
+  channel: SalesChannel,
+  input: OrderEconomicsInput,
+  left: number,
+  right: number,
+  targetProfit: number,
+): number {
+  for (let i = 0; i < 80; i += 1) {
+    const mid = (left + right) / 2;
+    const profitMid = profitAtPrice(channel, input, mid);
+    if (profitMid === null) break;
+    if (profitMid >= targetProfit) right = mid;
+    else left = mid;
+  }
+  return (left + right) / 2;
+}
+
 function crossingInSegment(
   channel: SalesChannel,
   input: OrderEconomicsInput,
@@ -655,24 +866,34 @@ function crossingInSegment(
   const slope = (profitSample - profitLo) / (sample - lo);
   if (!Number.isFinite(slope) || slope <= 1e-12) return null;
 
-  const root = lo + (targetProfit - profitLo) / slope;
-  if (!(root >= lo) || (hi !== Number.POSITIVE_INFINITY && !(root < hi))) return null;
-  const profitRoot = profitAtPrice(channel, input, root);
-  if (profitRoot !== null && Math.abs(profitRoot - targetProfit) <= 1e-7) return root;
-
-  if (profitLo < targetProfit && profitSample > targetProfit) {
-    let left = lo;
-    let right = sample;
-    for (let i = 0; i < 60; i += 1) {
-      const mid = (left + right) / 2;
-      const profitMid = profitAtPrice(channel, input, mid);
-      if (profitMid === null) break;
-      if (profitMid >= targetProfit) right = mid;
-      else left = mid;
+  let below = lo;
+  const estimate = lo + (targetProfit - profitLo) / slope;
+  if (estimate > lo && (hi === Number.POSITIVE_INFINITY || estimate < hi)) {
+    const profitEstimate = profitAtPrice(channel, input, estimate);
+    if (profitEstimate !== null) {
+      if (Math.abs(profitEstimate - targetProfit) <= 1e-7) return estimate;
+      if (profitEstimate >= targetProfit) return bisectProfitTarget(channel, input, lo, estimate, targetProfit);
+      below = estimate;
     }
-    return (left + right) / 2;
   }
-  return profitRoot !== null && Math.abs(profitRoot - targetProfit) <= 1e-5 ? root : null;
+
+  let step = Math.max(1, Math.abs(below - lo), Math.abs(lo) * 0.01);
+  let probe: number | null = null;
+  for (let i = 0; i < 60; i += 1) {
+    const next = hi === Number.POSITIVE_INFINITY ? below + step : Math.min(below + step, hi);
+    if (!(next > below)) break;
+    const profitNext = profitAtPrice(channel, input, next);
+    if (profitNext === null) break;
+    if (profitNext >= targetProfit) {
+      probe = next;
+      break;
+    }
+    if (next >= hi) break;
+    below = next;
+    step *= 2;
+  }
+  if (probe === null) return null;
+  return bisectProfitTarget(channel, input, below, probe, targetProfit);
 }
 
 function solvePriceForTargetProfit(
@@ -788,4 +1009,68 @@ export function detectPriceCliffs(channel: SalesChannel, input: OrderEconomicsIn
     });
   }
   return alerts.sort((a, b) => a.cliffPriceBrl - b.cliffPriceBrl);
+}
+
+
+export interface KitComparisonRow {
+  units: number;
+  kitPriceBrl: number;
+  netProfitBrl: number;
+  profitPerUnitBrl: number;
+  netMarginPct: number | null;
+  maxCpaBrl: number | null;
+  breakEvenRoas: number | null;
+  fixedFeePerUnitBrl: number;
+  lastMilePerUnitBrl: number;
+  health: MarginHealth;
+  cliffAlert: PriceCliffAlert | null;
+}
+
+function roundKitPrice(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+export function computeKitComparison(
+  channel: SalesChannel,
+  input: OrderEconomicsInput,
+  options: { bundleDiscountPct?: number; quantities?: readonly number[] } = {},
+): KitComparisonRow[] {
+  const discountInput = options.bundleDiscountPct ?? 0;
+  const bundleDiscountPct = Number.isFinite(discountInput) ? clampNumber(discountInput, 0, 99.99) : 0;
+  const rows: KitComparisonRow[] = [];
+  for (const rawUnits of options.quantities ?? [1, 2, 3]) {
+    if (!Number.isFinite(rawUnits) || rawUnits < 1) continue;
+    const units = Math.floor(rawUnits);
+    const discountPct = units === 1 ? 0 : bundleDiscountPct;
+    const kitPriceBrl = roundKitPrice(input.sellingPriceBrl * units * (1 - discountPct / 100));
+    const scaledInput: OrderEconomicsInput = input.sellerMode === 'cn_crossborder'
+      ? {
+          ...input,
+          sellingPriceBrl: kitPriceBrl,
+          purchaseCostRmb: input.purchaseCostRmb * units,
+          firstMileRmb: input.firstMileRmb * units,
+        }
+      : {
+          ...input,
+          sellingPriceBrl: kitPriceBrl,
+          localCostBrl: input.localCostBrl * units,
+        };
+    const result = computeOrderEconomics(channel, scaledInput);
+    if (result === null) continue;
+    const cliffAlert = detectPriceCliffs(channel, scaledInput).find(alert => alert.severity === 'in_dead_zone') ?? null;
+    rows.push({
+      units,
+      kitPriceBrl,
+      netProfitBrl: result.netProfitBrl,
+      profitPerUnitBrl: result.netProfitBrl / units,
+      netMarginPct: result.netMarginPct,
+      maxCpaBrl: result.maxCpaBrl,
+      breakEvenRoas: result.breakEvenRoas,
+      fixedFeePerUnitBrl: result.platformFee.fixedFeeBrl / units,
+      lastMilePerUnitBrl: result.costStack.lastMileBrl / units,
+      health: result.health,
+      cliffAlert,
+    });
+  }
+  return rows;
 }

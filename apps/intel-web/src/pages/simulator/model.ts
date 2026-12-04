@@ -3,6 +3,8 @@
 import type { BrazilUfCode, GoodsOrigin, MacroLatestSnapshot } from '../../data/contract.ts';
 import {
   cnyToBrl,
+  DEFAULT_REVERSE_SHIPPING_BRL,
+  type AmazonWeightTierKey,
   type ChannelFeeOptions,
   type FxBasis,
   type LocalTaxRegimeInput,
@@ -11,6 +13,7 @@ import {
   type RemessaPriceBasis,
   type SalesChannel,
   type SellerMode,
+  type SimplesBracketKey,
   type TaxRegimeInput,
 } from '../../domain/unitEconomics.ts';
 
@@ -51,9 +54,12 @@ export interface SimState {
   mlSurchargeBrl: number | null; // null = the weight tier's published surcharge
   amazonPlan: 'professional' | 'individual';
   amazonCommissionPct: number;
+  amazonFulfillment: 'fba' | 'dba' | 'self';
+  amazonWeightTier: AmazonWeightTierKey;
   // tax
   taxKind: TaxKind;
   simplesRatePct: number;
+  simplesBracket: SimplesBracketKey | null;
   originUf: BrazilUfCode;
   destUf: BrazilUfCode;
   goodsOrigin: GoodsOrigin;
@@ -63,6 +69,9 @@ export interface SimState {
   acosPct: number;
   returnRatePct: number;
   reverseShippingCostBrl: number;
+  icmsStPct: number;
+  capitalCostPct: number;
+  kitDiscountPct: number;
 }
 
 const BASE: Omit<SimState, 'mode' | 'preset' | 'goodsOrigin'> = {
@@ -73,7 +82,7 @@ const BASE: Omit<SimState, 'mode' | 'preset' | 'goodsOrigin'> = {
   vetSpreadPct: 2,
   localCostBrl: 16,
   lastMileBrl: 5,
-  affiliateCommissionPct: 0,
+  affiliateCommissionPct: 12,
   tiktokShippingProgram: true,
   mlPlan: 'classico',
   mlFulfillment: 'full',
@@ -81,15 +90,21 @@ const BASE: Omit<SimState, 'mode' | 'preset' | 'goodsOrigin'> = {
   mlSurchargeBrl: null,
   amazonPlan: 'professional',
   amazonCommissionPct: 14,
+  amazonFulfillment: 'fba',
+  amazonWeightTier: '250g_to_500g',
   taxKind: 'local_simples',
   simplesRatePct: 6,
+  simplesBracket: null,
   originUf: 'SP',
   destUf: 'SP',
   remessaBuyerShippingBrl: 0,
   remessaPriceBasis: 'tax_exclusive',
   acosPct: 0,
   returnRatePct: 4,
-  reverseShippingCostBrl: 0,
+  reverseShippingCostBrl: DEFAULT_REVERSE_SHIPPING_BRL,
+  icmsStPct: 0,
+  capitalCostPct: 0,
+  kitDiscountPct: 0,
 };
 
 function preset(mode: SellerMode, id: PresetId, overrides: Partial<SimState>): SimState {
@@ -111,7 +126,7 @@ export const PRESETS: Record<SellerMode, readonly SimState[]> = {
       purchaseCostRmb: 16,
       firstMileRmb: 8,
       lastMileBrl: 7,
-      affiliateCommissionPct: 15,
+      affiliateCommissionPct: 12,
       tiktokShippingProgram: true,
       sellingPriceBrl: 69.9,
       returnRatePct: 6,
@@ -154,7 +169,7 @@ export const PRESETS: Record<SellerMode, readonly SimState[]> = {
       channel: 'tiktok_shop_br',
       localCostBrl: 18,
       lastMileBrl: 6,
-      affiliateCommissionPct: 15,
+      affiliateCommissionPct: 12,
       tiktokShippingProgram: true,
       sellingPriceBrl: 69.9,
       returnRatePct: 6,
@@ -175,9 +190,10 @@ export function switchMode(state: SimState, mode: SellerMode, cnyBrl: number | n
   const next: SimState = { ...state, mode, preset: null };
   if (mode === 'br_local') {
     if (cnyBrl !== null) next.localCostBrl = round2((state.purchaseCostRmb + state.firstMileRmb) * cnyBrl);
-    if (!TAX_KINDS.br_local.includes(state.taxKind)) {
+    if (state.taxKind === 'remessa_conforme') {
       next.taxKind = 'local_simples';
       next.simplesRatePct = 6;
+      next.simplesBracket = null;
     }
   } else if (cnyBrl !== null && cnyBrl > 0) {
     next.purchaseCostRmb = round2(state.localCostBrl / cnyBrl);
@@ -209,13 +225,19 @@ export function channelFeeOptions(state: SimState): ChannelFeeOptions {
     ...(state.mlSurchargeBrl !== null ? { mlFreeShippingSurchargeBrl: state.mlSurchargeBrl } : {}),
     amazonPlan: state.amazonPlan,
     amazonCommissionPct: state.amazonCommissionPct,
+    amazonFulfillment: state.amazonFulfillment,
+    amazonWeightTier: state.amazonWeightTier,
   };
 }
 
 function localTax(state: SimState): LocalTaxRegimeInput {
-  return state.taxKind === 'local_lucro_presumido'
-    ? { kind: 'local_lucro_presumido', originUf: state.originUf, destUf: state.destUf, goodsOrigin: state.goodsOrigin }
-    : { kind: 'local_simples', simplesRatePct: state.simplesRatePct };
+  if (state.taxKind === 'local_lucro_presumido') {
+    return { kind: 'local_lucro_presumido', originUf: state.originUf, destUf: state.destUf, goodsOrigin: state.goodsOrigin };
+  }
+  if (state.taxKind === 'local_lucro_real') {
+    return { kind: 'local_lucro_real', originUf: state.originUf, destUf: state.destUf, goodsOrigin: state.goodsOrigin };
+  }
+  return { kind: 'local_simples', simplesRatePct: state.simplesRatePct };
 }
 
 // Null when the inputs the engine needs (CNY/BRL for cross-border, USD/BRL for Remessa) are missing.
@@ -227,6 +249,8 @@ export function buildOrderInput(state: SimState, fx: FxBasis | null, usdBrl: num
     reverseShippingCostBrl: state.reverseShippingCostBrl,
     affiliateCommissionPct: state.affiliateCommissionPct,
     acosPct: state.acosPct,
+    icmsStPct: state.icmsStPct,
+    capitalCostPct: state.capitalCostPct,
     channelFeeOptions: channelFeeOptions(state),
   };
   if (state.mode === 'br_local') {

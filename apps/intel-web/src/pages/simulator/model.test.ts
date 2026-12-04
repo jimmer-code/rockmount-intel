@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { computeOrderEconomics, detectPriceCliffs, type FxBasis } from '../../domain/unitEconomics.ts';
-import { buildOrderInput, PRESETS, switchMode, TAX_KINDS } from './model.ts';
+import { computeOrderEconomics, DEFAULT_REVERSE_SHIPPING_BRL, detectPriceCliffs, type FxBasis } from '../../domain/unitEconomics.ts';
+import { buildOrderInput, initialState, PRESETS, switchMode, TAX_KINDS } from './model.ts';
 
 const fx: FxBasis = { kind: 'published', cnyBrl: 0.8 };
 const usdBrl = 5.6;
@@ -61,5 +61,65 @@ describe('switchMode', () => {
     assert.equal(buildOrderInput(cn, null, usdBrl), null);
     assert.equal(buildOrderInput({ ...cn, taxKind: 'remessa_conforme' }, fx, null), null);
     assert.ok(buildOrderInput({ ...cn, taxKind: 'remessa_conforme' }, fx, usdBrl));
+  });
+});
+
+describe('V2.1 simulator defaults and wiring', () => {
+  it('defaults reverse shipping to the conservative R$10 and honors a manual zero override', () => {
+    assert.equal(DEFAULT_REVERSE_SHIPPING_BRL, 10);
+    for (const mode of ['cn_crossborder', 'br_local'] as const) {
+      assert.equal(initialState(mode).reverseShippingCostBrl, 10);
+    }
+    const state = { ...initialState('br_local'), reverseShippingCostBrl: 0 };
+    const input = buildOrderInput(state, null, null)!;
+    assert.equal(input.reverseShippingCostBrl, 0);
+  });
+
+  it('defaults TikTok affiliate commission to the public-creator 12% tier', () => {
+    for (const mode of ['cn_crossborder', 'br_local'] as const) {
+      assert.equal(initialState(mode).affiliateCommissionPct, 12);
+    }
+    for (const state of [...PRESETS.cn_crossborder, ...PRESETS.br_local]) {
+      if (state.channel === 'tiktok_shop_br') assert.equal(state.affiliateCommissionPct, 12, state.preset!);
+    }
+  });
+
+  it('passes amazon fulfillment, weight tier, ICMS-ST and capital cost into the engine input', () => {
+    const state = {
+      ...initialState('br_local'),
+      channel: 'amazon_br' as const,
+      amazonFulfillment: 'dba' as const,
+      amazonWeightTier: '500g_to_1kg' as const,
+      icmsStPct: 4,
+      capitalCostPct: 8,
+    };
+    const input = buildOrderInput(state, null, null)!;
+    assert.equal(input.channelFeeOptions?.amazonFulfillment, 'dba');
+    assert.equal(input.channelFeeOptions?.amazonWeightTier, '500g_to_1kg');
+    assert.equal(input.icmsStPct, 4);
+    assert.equal(input.capitalCostPct, 8);
+    const result = computeOrderEconomics('amazon_br', input)!;
+    assert.equal(result.platformFee.usesPlatformFulfillmentFreight, true);
+    assert.ok(result.costStack.capitalCostBrl > 0);
+  });
+
+  it('activates Lucro Real from the folded pro panel state without breaking the tax union', () => {
+    const state = { ...initialState('br_local'), taxKind: 'local_lucro_real' as const };
+    const input = buildOrderInput(state, null, null)!;
+    const result = computeOrderEconomics(state.channel, input)!;
+    assert.equal(result.taxBreakdown.kind, 'local_lucro_real');
+  });
+
+  it('keeps local_lucro_real out of the main tax pills but representable in state', () => {
+    assert.ok(!TAX_KINDS.br_local.includes('local_lucro_real'));
+    assert.ok(!TAX_KINDS.cn_crossborder.includes('local_lucro_real'));
+  });
+
+  it('syncs the simples bracket selector into the simples rate the engine receives', () => {
+    const state = { ...initialState('br_local'), simplesBracket: 'faixa_3' as const, simplesRatePct: 7.8 };
+    const input = buildOrderInput(state, null, null)!;
+    const result = computeOrderEconomics(state.channel, input)!;
+    assert.equal(result.taxBreakdown.kind, 'local_simples');
+    if (result.taxBreakdown.kind === 'local_simples') assert.equal(result.taxBreakdown.simplesRatePct, 7.8);
   });
 });

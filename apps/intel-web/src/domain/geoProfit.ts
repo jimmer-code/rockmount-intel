@@ -157,21 +157,22 @@ function evaluateState(
   usdBrl: number | null,
 ): GeoStateProfitRow | null {
   const logistics = estimateStateLogistics(originUf, freightRow);
-  const estimatedFreightBrl = roundBrl(simState.lastMileBrl * logistics.freightMultiplier);
+  const inputFreightBrl = roundBrl(simState.lastMileBrl * logistics.freightMultiplier);
   const state: SimState = {
     ...simState,
     originUf,
     destUf: freightRow.stateCode as BrazilUfCode,
-    lastMileBrl: estimatedFreightBrl,
+    lastMileBrl: inputFreightBrl,
   };
   const input = buildOrderInput(state, fx, usdBrl);
   if (input === null) return null;
   const result = computeOrderEconomics(simState.channel, input);
   if (result === null) return null;
 
-  const difalPct = simState.taxKind === 'local_lucro_presumido'
+  const difalPct = simState.taxKind === 'local_lucro_presumido' || simState.taxKind === 'local_lucro_real'
     ? computeDifalPct(originUf, state.destUf, simState.goodsOrigin)
     : 0;
+  const estimatedFreightBrl = roundBrl(result.costStack.lastMileBrl);
   const health = classifyHealth(result.netProfitBrl, result.netMarginPct);
 
   return {

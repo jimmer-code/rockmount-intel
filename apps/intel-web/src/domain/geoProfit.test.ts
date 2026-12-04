@@ -29,6 +29,8 @@ const baseState: SimState = {
   destUf: 'SP',
   acosPct: 0,
   affiliateCommissionPct: 0,
+  amazonFulfillment: 'self',
+  reverseShippingCostBrl: 0,
 };
 
 function stateRow(uf: BrazilUfCode): BrazilStateFreightReferenceRow {
@@ -291,5 +293,46 @@ describe('computeCepProfit', () => {
 
   it('returns null for an unknown UF', () => {
     assert.equal(computeCepProfit('XX' as BrazilUfCode, 'SP', STATE_ROWS, baseState, null, null), null);
+  });
+});
+
+describe('platform fulfillment mutual exclusion on the geo map', () => {
+  it('Amazon FBA freight replaces the corridor freight instead of scaling with it', () => {
+    const fbaState: SimState = { ...baseState, amazonFulfillment: 'fba' };
+    const fba = map('SP', fbaState);
+    const self = map('SP', baseState);
+    const spFba = fba.rows.find(r => r.stateCode === 'SP')!;
+    const amFba = fba.rows.find(r => r.stateCode === 'AM')!;
+    // FBA freight is the flat platform rate in every state: corridor multipliers must not scale it.
+    assert.equal(spFba.estimatedFreightBrl, amFba.estimatedFreightBrl);
+    const spSelf = self.rows.find(r => r.stateCode === 'SP')!;
+    const amSelf = self.rows.find(r => r.stateCode === 'AM')!;
+    assert.ok(amSelf.estimatedFreightBrl > spSelf.estimatedFreightBrl);
+    assert.notEqual(spFba.estimatedFreightBrl, spSelf.estimatedFreightBrl);
+  });
+
+  it('Mercado Livre Full at ≥R$79 charges the surcharge once, never plus corridor freight', () => {
+    const mlState: SimState = {
+      ...baseState,
+      channel: 'mercadolivre',
+      sellingPriceBrl: 99.9,
+    };
+    const result = map('SP', mlState);
+    const sp = result.rows.find(r => r.stateCode === 'SP')!;
+    const am = result.rows.find(r => r.stateCode === 'AM')!;
+    // 300g–500g surcharge is R$18.90 flat in every state: no corridor multiplication, no addition.
+    assert.equal(sp.estimatedFreightBrl, 18.9);
+    assert.equal(am.estimatedFreightBrl, 18.9);
+  });
+
+  it('difal is computed for Lucro Real exactly as for Lucro Presumido', () => {
+    const realState: SimState = { ...baseState, taxKind: 'local_lucro_real' as const };
+    const presumido = map('SP', baseState);
+    const real = map('SP', realState);
+    for (const uf of ['RJ', 'AM', 'BA'] as const) {
+      const a = presumido.rows.find(r => r.stateCode === uf)!;
+      const b = real.rows.find(r => r.stateCode === uf)!;
+      assert.equal(b.difalPct, a.difalPct, uf);
+    }
   });
 });

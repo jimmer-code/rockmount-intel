@@ -32,6 +32,7 @@ const REGION_KEY: Record<BrazilMacroRegion, I18nKey> = {
 const TAX_LABEL: Record<TaxKind, I18nKey> = {
   local_simples: 'tax.simples',
   local_lucro_presumido: 'tax.presumido',
+  local_lucro_real: 'tax.real',
   remessa_conforme: 'tax.remessa',
 };
 
