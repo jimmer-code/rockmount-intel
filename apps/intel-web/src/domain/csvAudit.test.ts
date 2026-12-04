@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  DEFAULT_MONTHLY_UNITS,
   auditCsvBatch,
   exportAuditReportCsv,
+  formatAuditDiagnosticShareText,
   generateCsvTemplate,
   parseCsvText,
   parseLocalizedNumber,
@@ -27,6 +29,10 @@ function bySku(rows: readonly CsvAuditRow[], sku: string): CsvAuditRow {
   const row = rows.find(candidate => candidate.sku === sku);
   assert.ok(row, `expected an audited row for ${sku}`);
   return row;
+}
+
+function close(actual: number, expected: number, epsilon = 1e-9): void {
+  assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} !== ${expected}`);
 }
 
 describe('parseCsvText', () => {
@@ -112,6 +118,25 @@ describe('auditCsvBatch', () => {
       thinCount: 2,
       healthyCount: 3,
       errorCount: 2,
+      lossOrThinCount: 3,
+      bleedingSkuCount: 3,
+      totalMonthlyBleedBrl: 1413.05,
+      totalMonthlyUnits: 240,
+      hasVolumeColumn: false,
+      defaultMonthlyUnits: DEFAULT_MONTHLY_UNITS,
+      mappedFields: [
+        'sku',
+        'channel',
+        'sellingPriceBrl',
+        'cost',
+        'lastMileBrl',
+        'originUf',
+        'destUf',
+        'taxKind',
+        'returnRatePct',
+        'affiliateCommissionPct',
+        'acosPct',
+      ],
     });
     assert.deepEqual(result.errors.map(error => [error.line, error.reason]), [
       [8, 'invalid_price'],
@@ -155,6 +180,26 @@ describe('auditCsvBatch', () => {
     assert.equal(row.recommendedSafePriceBrl, Math.ceil(row.breakEvenPriceBrl! * 100) / 100);
   });
 
+  it('computes exact unit and monthly bleeding without double-counting a loss row in a cliff', () => {
+    const ml = bySku(result.rows, 'ML-79-CLIFF');
+    close(ml.unitBleedBrl, 12.5721);
+    close(ml.monthlyBleedBrl, 377.16);
+
+    const shopee = bySku(result.rows, 'SHOPEE-82-CLIFF');
+    close(shopee.unitBleedBrl, 5.3497);
+    close(shopee.monthlyBleedBrl, 160.49);
+
+    const loss = bySku(result.rows, 'LOSS-SHOPEE-CLIFF');
+    assert.ok(loss.cliffAlert !== null);
+    close(loss.unitBleedBrl, 29.18);
+    close(loss.monthlyBleedBrl, 875.4);
+    assert.ok(loss.unitBleedBrl < -loss.netProfitBrl + loss.cliffAlert.profitDeltaBrl);
+
+    assert.equal(result.summary.lossOrThinCount, 3);
+    assert.equal(result.summary.bleedingSkuCount, 3);
+    assert.equal(result.summary.totalMonthlyBleedBrl, 1413.05);
+  });
+
   it('separates healthy, thin and loss rows and normalizes the tax regime', () => {
     const healthy = bySku(result.rows, 'HEALTHY-SHOPEE');
     assert.equal(healthy.status, 'healthy');
@@ -183,6 +228,113 @@ describe('auditCsvBatch', () => {
     assert.equal(parsed.rows[0]?.lastMileBrl, 6);
   });
 
+  it('maps monthly volume aliases and falls back to the default only when a cell is unusable', () => {
+    for (const [header, units] of [['月销量', '12'], ['Vendas/mês', '13'], ['orders_30d', '14']] as const) {
+      const csv = `SKU;Plataforma;Preço (BRL);Custo (BRL);${header}\nA;Shopee;49,90;15,00;${units}\n`;
+      const parsed = auditCsvBatch(csv, { sellerMode: 'br_local', fx: null, usdBrl: null });
+      assert.equal(parsed.rows[0]?.monthlyUnits, Number(units), header);
+      assert.equal(parsed.rows[0]?.monthlyUnitsSource, 'csv', header);
+      assert.equal(parsed.summary.hasVolumeColumn, true, header);
+    }
+
+    const csv = [
+      'SKU;Plataforma;Preço (BRL);Custo (BRL);Vendas/mês',
+      'CSV-VOLUME;Shopee;49,90;15,00;12',
+      'DEFAULT-VOLUME;Shopee;49,90;15,00;',
+      'NEGATIVE-VOLUME;Shopee;49,90;15,00;-2',
+    ].join('\n');
+    const parsed = auditCsvBatch(csv, { sellerMode: 'br_local', fx: null, usdBrl: null, defaultMonthlyUnits: 45 });
+    assert.equal(bySku(parsed.rows, 'CSV-VOLUME').monthlyUnits, 12);
+    assert.equal(bySku(parsed.rows, 'CSV-VOLUME').monthlyUnitsSource, 'csv');
+    assert.equal(bySku(parsed.rows, 'DEFAULT-VOLUME').monthlyUnits, 45);
+    assert.equal(bySku(parsed.rows, 'DEFAULT-VOLUME').monthlyUnitsSource, 'default');
+    assert.equal(bySku(parsed.rows, 'NEGATIVE-VOLUME').monthlyUnits, 45);
+    assert.equal(bySku(parsed.rows, 'NEGATIVE-VOLUME').monthlyUnitsSource, 'default');
+    assert.equal(parsed.summary.totalMonthlyUnits, 102);
+    assert.equal(parsed.summary.defaultMonthlyUnits, 45);
+  });
+
+  it('keeps ERP alias precedence for cost, first mile, reverse freight and monthly volume', () => {
+    const csv = [
+      'Código;Valor unitário;Preço de custo;Frete internacional;Frete reverso;Frete;Vendas/mês',
+      'ALIAS-1;49,90;15,00;2,00;3,00;6,00;9',
+    ].join('\n');
+    const parsed = auditCsvBatch(csv, {
+      sellerMode: 'cn_crossborder',
+      fx: { kind: 'published', cnyBrl: 0.8 },
+      usdBrl: null,
+    });
+
+    assert.equal(parsed.summary.errorCount, 0);
+    const row = parsed.rows[0]!;
+    assert.equal(row.sku, 'ALIAS-1');
+    assert.equal(row.sellingPriceBrl, 49.9);
+    close(row.landedCostBrl, 13.6);
+    close(row.returnsLossBrl, 2.645);
+    assert.equal(row.monthlyUnits, 9);
+    assert.equal(row.monthlyUnitsSource, 'csv');
+    assert.deepEqual(parsed.summary.mappedFields, [
+      'sku',
+      'sellingPriceBrl',
+      'cost',
+      'firstMile',
+      'reverseShippingBrl',
+      'lastMileBrl',
+      'monthlyUnits',
+    ]);
+  });
+
+  it('applies row-level fulfillment only to its own marketplace and falls back safely', () => {
+    const csv = [
+      'SKU;Plataforma;Preço (BRL);Custo (BRL);Frete último trecho (BRL);Fulfillment',
+      'AMZ-FBA;Amazon;82,00;30,00;6,00;FBA',
+      'AMZ-SELF;Amazon;82,00;30,00;6,00;Envio próprio',
+      'ML-FULL;Mercado Livre;49,90;15,00;6,00;Full',
+      'ML-CARRIER;Mercado Livre;49,90;15,00;6,00;Correios',
+    ].join('\n');
+    const parsed = auditCsvBatch(csv, {
+      sellerMode: 'br_local',
+      fx: null,
+      usdBrl: null,
+      channelFeeOptions: { mlFulfillment: 'flex', amazonFulfillment: 'self' },
+    });
+
+    assert.equal(parsed.summary.errorCount, 0);
+    const fba = bySku(parsed.rows, 'AMZ-FBA');
+    close(fba.lastMileBrl, 12.45);
+    assert.equal(fba.cliffAlert?.cliffPriceBrl, 79);
+    assert.ok((fba.escapePriceBrl ?? 0) > 82);
+
+    const self = bySku(parsed.rows, 'AMZ-SELF');
+    close(self.lastMileBrl, 6);
+    assert.equal(self.cliffAlert, null);
+
+    close(bySku(parsed.rows, 'ML-FULL').lastMileBrl, 6.25);
+    close(bySku(parsed.rows, 'ML-CARRIER').lastMileBrl, 6);
+  });
+
+  it('uses conservative reverse shipping by default and honors explicit zero, CSV and affiliate defaults', () => {
+    const csv = 'SKU;Plataforma;Preço (BRL);Custo (BRL);Devolução (%)\nA;Shopee;49,90;15,00;4\n';
+    const conservative = auditCsvBatch(csv, { sellerMode: 'br_local', fx: null, usdBrl: null }).rows[0]!;
+    const explicitZero = auditCsvBatch(csv, { sellerMode: 'br_local', fx: null, usdBrl: null, defaultReverseShippingBrl: 0 }).rows[0]!;
+    close(conservative.returnsLossBrl, 2.396);
+    close(explicitZero.returnsLossBrl, 1.996);
+
+    const csvReverse = 'SKU;Plataforma;Preço (BRL);Custo (BRL);Devolução (%);逆向运费\nA;Shopee;49,90;15,00;4;20\n';
+    const csvOverride = auditCsvBatch(csvReverse, { sellerMode: 'br_local', fx: null, usdBrl: null }).rows[0]!;
+    close(csvOverride.returnsLossBrl, 2.796);
+
+    const tiktokCsv = 'SKU;Plataforma;Preço (BRL);Custo (BRL)\nTT;TikTok Shop;69,90;18,00\n';
+    const noAffiliateDefault = auditCsvBatch(tiktokCsv, { sellerMode: 'br_local', fx: null, usdBrl: null }).rows[0]!;
+    const withAffiliateDefault = auditCsvBatch(tiktokCsv, {
+      sellerMode: 'br_local',
+      fx: null,
+      usdBrl: null,
+      defaultAffiliateCommissionPct: 12,
+    }).rows[0]!;
+    close(withAffiliateDefault.platformAndAffiliateFeeBrl - noAffiliateDefault.platformAndAffiliateFeeBrl, 7.9686);
+  });
+
   it('reports a missing exchange rate instead of throwing', () => {
     const csv = 'SKU,Platform,Price (BRL),Cost (RMB)\nA,Shopee,49.90,12.00\n';
     const parsed = auditCsvBatch(csv, { sellerMode: 'cn_crossborder', fx: null, usdBrl: null });
@@ -205,10 +357,15 @@ describe('generateCsvTemplate', () => {
 
     const audited = auditCsvBatch(template, { sellerMode: 'br_local', fx: null, usdBrl: null });
     assert.equal(audited.delimiter, ';');
-    assert.equal(audited.summary.auditedCount, 5);
+    assert.equal(audited.summary.auditedCount, 6);
     assert.equal(audited.summary.errorCount, 0);
-    assert.equal(audited.summary.cliffCount, 2);
+    assert.equal(audited.summary.cliffCount, 3);
     assert.equal(audited.summary.lossCount, 1);
+    assert.ok(audited.summary.totalMonthlyBleedBrl > 0);
+    assert.equal(audited.summary.hasVolumeColumn, true);
+    const amazon = bySku(audited.rows, 'AMZ-82-PENHASCO');
+    assert.equal(amazon.cliffAlert?.cliffPriceBrl, 79);
+    assert.ok((amazon.escapePriceBrl ?? 0) > 82);
   });
 
   it('round-trips the zh-CN template with commas, CN headers, RMB costs and zero errors', () => {
@@ -225,10 +382,15 @@ describe('generateCsvTemplate', () => {
       fx: { kind: 'published', cnyBrl: 0.8 },
       usdBrl: 6.2,
     });
-    assert.equal(audited.summary.auditedCount, 5);
+    assert.equal(audited.summary.auditedCount, 6);
     assert.equal(audited.summary.errorCount, 0);
-    assert.equal(audited.summary.cliffCount, 2);
+    assert.equal(audited.summary.cliffCount, 3);
     assert.equal(audited.summary.lossCount, 1);
+    assert.ok(audited.summary.totalMonthlyBleedBrl > 0);
+    assert.equal(audited.summary.hasVolumeColumn, true);
+    const amazon = bySku(audited.rows, 'AMZ-82-CLIFF');
+    assert.equal(amazon.cliffAlert?.cliffPriceBrl, 79);
+    assert.ok((amazon.escapePriceBrl ?? 0) > 82);
   });
 });
 
@@ -246,6 +408,9 @@ describe('exportAuditReportCsv', () => {
     assert.ok(report.startsWith('\uFEFF'));
     assert.ok(report.includes(';'));
     assert.ok(report.includes('49,90'));
+    assert.ok(report.includes('Vendas/mês'));
+    assert.ok(report.includes('Vazamento mensal (BRL)'));
+    assert.ok(report.includes('Preço de escape (BRL)'));
     assert.ok(report.includes('Saudável'));
     assert.ok(report.includes('Perda'));
     assert.ok(report.includes('"Blusa; ""verão"""'));
@@ -260,7 +425,48 @@ describe('exportAuditReportCsv', () => {
     assert.ok(zhReport.startsWith('\uFEFF'));
     assert.ok(zhReport.includes("'=cmd"));
     assert.ok(zhReport.includes('49.90'));
+    assert.ok(zhReport.includes('月失血 (BRL)'));
+    assert.ok(zhReport.includes('逃逸价 (BRL)'));
     assert.ok(zhReport.includes('健康'));
+  });
+});
+
+describe('exportAuditReportCsv repricing actions', () => {
+  it('includes monthly bleeding, recommended safe price and escape price', () => {
+    const csv = 'SKU;Plataforma;Preço (BRL);Custo (BRL);Vendas/mês\nML-79;Mercado Livre;79,00;30,00;60\n';
+    const audit = auditCsvBatch(csv, { sellerMode: 'br_local', fx: null, usdBrl: null });
+    const report = exportAuditReportCsv(audit, 'pt-BR');
+
+    assert.ok(report.includes('SKU;Canal;Preço (BRL);Vendas/mês'));
+    assert.ok(report.includes('754,33'));
+    assert.ok(report.includes('78,90'));
+    assert.ok(report.includes('95,14'));
+
+    const zhReport = exportAuditReportCsv(audit, 'zh-CN');
+    assert.ok(zhReport.includes('754.33'));
+    assert.ok(zhReport.includes('78.90'));
+    assert.ok(zhReport.includes('95.14'));
+  });
+});
+
+describe('formatAuditDiagnosticShareText', () => {
+  it('produces a zero-PII aggregate summary in zh-CN and pt-BR', () => {
+    const ptAudit = auditCsvBatch(generateCsvTemplate('pt-BR'), { sellerMode: 'br_local', fx: null, usdBrl: null });
+    const ptText = formatAuditDiagnosticShareText(ptAudit, 'pt-BR');
+    assert.ok(ptText.includes('6 SKUs analisados'));
+    assert.ok(ptText.includes('vazamento estimado de R$'));
+    assert.doesNotMatch(ptText, /[一-鿿]/);
+    assert.doesNotMatch(ptText, /SHOPEE-82-PENHASCO|Kit organizador|82,00|40,00/);
+
+    const zhAudit = auditCsvBatch(generateCsvTemplate('zh-CN'), {
+      sellerMode: 'cn_crossborder',
+      fx: { kind: 'published', cnyBrl: 0.8 },
+      usdBrl: 6.2,
+    });
+    const zhText = formatAuditDiagnosticShareText(zhAudit, 'zh-CN');
+    assert.ok(zhText.includes('共扫描 6 个 SKU'));
+    assert.ok(zhText.includes('预计每月失血 R$'));
+    assert.doesNotMatch(zhText, /SHOPEE-82-CLIFF|收纳套装|82\.00|40\.00/);
   });
 });
 

@@ -6,11 +6,14 @@
 // cross-border operator and a Brazilian CNPJ seller.
 import type { BrazilUfCode } from '../data/contract.ts';
 import type { Locale } from '../i18n/types.ts';
+import { fmtBrl } from './format.ts';
 import {
+  DEFAULT_REVERSE_SHIPPING_BRL,
   THIN_MARGIN_PCT,
   cnyToBrl,
   computeOrderEconomics,
   detectPriceCliffs,
+  type ChannelFeeOptions,
   type FxBasis,
   type OrderEconomicsInput,
   type PriceCliffAlert,
@@ -213,6 +216,8 @@ export function parseLocalizedNumber(raw: string): number | null {
 
 export type CsvAuditStatus = 'loss' | 'cliff' | 'thin' | 'healthy';
 
+export const DEFAULT_MONTHLY_UNITS = 30;
+
 export type CsvRowErrorReason =
   | 'invalid_price'
   | 'invalid_cost'
@@ -240,6 +245,13 @@ export interface CsvAuditSummary {
   thinCount: number;
   healthyCount: number;
   errorCount: number;
+  lossOrThinCount: number;
+  bleedingSkuCount: number;
+  totalMonthlyBleedBrl: number;
+  totalMonthlyUnits: number;
+  hasVolumeColumn: boolean;
+  defaultMonthlyUnits: number;
+  mappedFields: CsvField[];
 }
 
 export interface CsvAuditRow {
@@ -262,6 +274,11 @@ export interface CsvAuditRow {
   netMarginPct: number | null;
   breakEvenPriceBrl: number | null;
   recommendedSafePriceBrl: number | null;
+  monthlyUnits: number;
+  monthlyUnitsSource: 'csv' | 'default';
+  unitBleedBrl: number;
+  monthlyBleedBrl: number;
+  escapePriceBrl: number | null;
   status: CsvAuditStatus;
   /** Populated whenever the current price sits inside a cliff dead zone, even on a loss row. */
   cliffAlert: PriceCliffAlert | null;
@@ -285,9 +302,13 @@ export interface CsvAuditContext {
   defaultLastMileBrl?: number;
   defaultSimplesRatePct?: number;
   defaultVetSpreadPct?: number;
+  defaultMonthlyUnits?: number;
+  defaultReverseShippingBrl?: number;
+  defaultAffiliateCommissionPct?: number;
+  channelFeeOptions?: ChannelFeeOptions;
 }
 
-type CsvField =
+export type CsvField =
   | 'sku'
   | 'cost'
   | 'firstMile'
@@ -299,22 +320,62 @@ type CsvField =
   | 'returnRatePct'
   | 'taxKind'
   | 'affiliateCommissionPct'
-  | 'acosPct';
+  | 'acosPct'
+  | 'monthlyUnits'
+  | 'fulfillment'
+  | 'reverseShippingBrl';
 
 type ResolvedColumns = Partial<Record<CsvField, number>>;
 
 // Order matters: a header is claimed by the first field whose alias matches. `frete internacional`
-// must win over `frete`, and `uf origem` over `uf`.
+// must win over `frete`, reverse freight over last-mile freight, `preço de custo` over `preço`, and
+// `uf origem` over `uf`.
 const COLUMN_SPECS: readonly { field: CsvField; aliases: readonly string[] }[] = [
   { field: 'firstMile', aliases: ['头程', '国际头程', 'frete internacional', 'first_mile', 'firstmile'] },
+  {
+    field: 'reverseShippingBrl',
+    aliases: ['逆向运费', '退货运费', '退货成本', 'frete reverso', 'custo devolucao', 'custo devolução', 'reverse_shipping', 'reverse shipping'],
+  },
   { field: 'lastMileBrl', aliases: ['尾程', '尾程运费', '运费', 'frete', 'frete envio', 'last_mile', 'shipping'] },
   {
     field: 'cost',
-    aliases: ['成本', '采购成本', '进货成本', '采购', 'custo', 'custo do produto', 'cost', 'cogs', 'cost_brl', 'cost_rmb'],
+    aliases: [
+      '成本',
+      '采购成本',
+      '进货成本',
+      '采购',
+      'custo',
+      'custo do produto',
+      'preco de custo',
+      'preço de custo',
+      'custo medio',
+      'custo médio',
+      'custo unitario',
+      'custo unitário',
+      'cost',
+      'cogs',
+      'cost_brl',
+      'cost_rmb',
+    ],
   },
   {
     field: 'sellingPriceBrl',
-    aliases: ['售价', '价格', '零售价', 'preço', 'preco', 'preço de venda', 'preco de venda', 'price', 'selling_price'],
+    aliases: [
+      '售价',
+      '价格',
+      '零售价',
+      'preço',
+      'preco',
+      'preço de venda',
+      'preco de venda',
+      'valor unitario',
+      'valor unitário',
+      'preco unitario',
+      'preço unitário',
+      'valor de venda',
+      'price',
+      'selling_price',
+    ],
   },
   { field: 'originUf', aliases: ['发货州', '发货仓', 'uf origem', 'origem', 'origin_uf', 'origin'] },
   { field: 'destUf', aliases: ['目的州', '收货州', 'uf destino', 'destino', 'dest_uf', 'uf', 'estado'] },
@@ -322,8 +383,35 @@ const COLUMN_SPECS: readonly { field: CsvField; aliases: readonly string[] }[] =
   { field: 'returnRatePct', aliases: ['退货率', 'devolução', 'devolucao', 'return_rate', 'returns'] },
   { field: 'affiliateCommissionPct', aliases: ['达人佣金', 'afiliado', 'comissão afiliado', 'comissao afiliado', 'affiliate'] },
   { field: 'acosPct', aliases: ['广告', 'acos', 'ads', 'publicidade'] },
+  {
+    field: 'monthlyUnits',
+    aliases: [
+      '月销量',
+      '月销',
+      '销量',
+      '30天销量',
+      '月单量',
+      'vendas mes',
+      'vendas mês',
+      'vendas 30d',
+      'vendas',
+      'qtd mes',
+      'quantidade',
+      'orders 30d',
+      'orders_30d',
+      'monthly units',
+      'monthly_units',
+      'units',
+      'qty',
+      'volume',
+    ],
+  },
+  { field: 'fulfillment', aliases: ['发货方式', '履约方式', '物流方式', '配送方式', 'fulfillment', 'envio', 'logistica', 'logística', 'modalidade'] },
   { field: 'channel', aliases: ['平台', '渠道', 'plataforma', 'canal', 'channel', 'marketplace'] },
-  { field: 'sku', aliases: ['sku', '商品', '商品名', '产品', 'produto', 'nome', 'product', 'title', 'item'] },
+  {
+    field: 'sku',
+    aliases: ['sku', '商品', '商品名', '产品', 'produto', 'nome', 'product', 'title', 'item', 'codigo', 'código', 'cod', 'referencia', 'referência', 'anuncio', 'anúncio'],
+  },
 ];
 
 function fold(value: string): string {
@@ -419,6 +507,32 @@ function parseTaxKind(raw: string | undefined, fallback: TaxRegimeInput['kind'])
   return TAX_KIND_ALIASES[normalizeKey(trimmed)] ?? null;
 }
 
+type FulfillmentOverride = Pick<ChannelFeeOptions, 'mlFulfillment' | 'amazonFulfillment'>;
+
+function parseFulfillmentOverride(raw: string | undefined): FulfillmentOverride {
+  const value = fold(raw ?? '');
+  switch (value) {
+    case 'full':
+    case 'coleta':
+    case 'agencia':
+      return { mlFulfillment: value };
+    case 'flex':
+      return { mlFulfillment: 'flex' };
+    case 'fba':
+    case 'dba':
+      return { amazonFulfillment: value };
+    case 'self':
+    case 'proprio':
+    case 'envio proprio':
+    case 'self fulfillment':
+    case 'seller fulfillment':
+    case '自发货':
+      return { mlFulfillment: 'self', amazonFulfillment: 'self' };
+    default:
+      return {};
+  }
+}
+
 function isBrazilUf(value: string): value is BrazilUfCode {
   return Object.prototype.hasOwnProperty.call(STATE_INTERNAL_ICMS_PCT, value);
 }
@@ -460,8 +574,10 @@ interface RowBuildParams {
   firstMileRmb: number;
   lastMileBrl: number;
   returnRatePct: number;
+  reverseShippingBrl: number;
   affiliateCommissionPct: number;
   acosPct: number;
+  channelFeeOptions: ChannelFeeOptions;
 }
 
 function buildRowInput(params: RowBuildParams): InputBuild {
@@ -492,9 +608,10 @@ function buildRowInput(params: RowBuildParams): InputBuild {
         sellingPriceBrl: params.sellingPriceBrl,
         baseLastMileBrl: params.lastMileBrl,
         returnRatePct: params.returnRatePct,
+        reverseShippingCostBrl: params.reverseShippingBrl,
         affiliateCommissionPct: params.affiliateCommissionPct,
         acosPct: params.acosPct,
-        channelFeeOptions: {},
+        channelFeeOptions: params.channelFeeOptions,
       },
     };
   }
@@ -535,9 +652,10 @@ function buildRowInput(params: RowBuildParams): InputBuild {
       sellingPriceBrl: params.sellingPriceBrl,
       baseLastMileBrl: params.lastMileBrl,
       returnRatePct: params.returnRatePct,
+      reverseShippingCostBrl: params.reverseShippingBrl,
       affiliateCommissionPct: params.affiliateCommissionPct,
       acosPct: params.acosPct,
-      channelFeeOptions: {},
+      channelFeeOptions: params.channelFeeOptions,
       ...(vetSpreadPct === undefined ? {} : { vetSpreadPct }),
     },
   };
@@ -556,6 +674,10 @@ const ERROR_MESSAGES: Readonly<Record<CsvRowErrorReason, string>> = {
   not_computable: 'row could not be computed with the current settings',
 };
 
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
 function roundSafePrice(value: number): number {
   return Math.ceil(value * 100) / 100;
 }
@@ -565,6 +687,18 @@ export function auditCsvBatch(csvText: string, ctx: CsvAuditContext): CsvAuditBa
   const columns = resolveColumns(document.headers);
   const costHint = currencyHint(columns.cost === undefined ? undefined : document.headers[columns.cost]);
   const defaultCostCurrency = ctx.sellerMode === 'br_local' ? 'brl' : 'rmb';
+  const defaultMonthlyUnits = ctx.defaultMonthlyUnits !== undefined && Number.isFinite(ctx.defaultMonthlyUnits)
+    ? Math.max(0, ctx.defaultMonthlyUnits)
+    : DEFAULT_MONTHLY_UNITS;
+  const defaultReverseShippingBrl = ctx.defaultReverseShippingBrl !== undefined && Number.isFinite(ctx.defaultReverseShippingBrl)
+    ? Math.max(0, ctx.defaultReverseShippingBrl)
+    : DEFAULT_REVERSE_SHIPPING_BRL;
+  const defaultAffiliateCommissionPct = ctx.defaultAffiliateCommissionPct !== undefined && Number.isFinite(ctx.defaultAffiliateCommissionPct)
+    ? Math.max(0, ctx.defaultAffiliateCommissionPct)
+    : 0;
+  const mappedFields = (Object.entries(columns) as [CsvField, number][])
+    .sort(([, left], [, right]) => left - right)
+    .map(([field]) => field);
 
   const rows: CsvAuditRow[] = [];
   const errors: CsvRowError[] = [];
@@ -617,9 +751,16 @@ export function auditCsvBatch(csvText: string, ctx: CsvAuditContext): CsvAuditBa
       : 6;
     const lastMileBrl = optionalNumber(cellAt(parsedRow, columns.lastMileBrl), defaultLastMile);
     const returnRatePct = optionalNumber(cellAt(parsedRow, columns.returnRatePct), 5);
-    const affiliateCommissionPct = optionalNumber(cellAt(parsedRow, columns.affiliateCommissionPct), 0);
+    const reverseShippingBrl = optionalNumber(cellAt(parsedRow, columns.reverseShippingBrl), defaultReverseShippingBrl);
+    const affiliateCommissionPct = optionalNumber(cellAt(parsedRow, columns.affiliateCommissionPct), defaultAffiliateCommissionPct);
     const acosPct = optionalNumber(cellAt(parsedRow, columns.acosPct), 0);
     const firstMileRmb = optionalNumber(cellAt(parsedRow, columns.firstMile), 0);
+    const parsedMonthlyUnits = parseLocalizedNumber(cellAt(parsedRow, columns.monthlyUnits));
+    const usableMonthlyUnits = parsedMonthlyUnits !== null && parsedMonthlyUnits >= 0 ? parsedMonthlyUnits : null;
+    const monthlyUnits = usableMonthlyUnits ?? defaultMonthlyUnits;
+    const monthlyUnitsSource: CsvAuditRow['monthlyUnitsSource'] = usableMonthlyUnits === null ? 'default' : 'csv';
+    const fulfillmentOverride = parseFulfillmentOverride(cellAt(parsedRow, columns.fulfillment));
+    const rowChannelFeeOptions: ChannelFeeOptions = { ...(ctx.channelFeeOptions ?? {}), ...fulfillmentOverride };
 
     const built = buildRowInput({
       ctx,
@@ -632,8 +773,10 @@ export function auditCsvBatch(csvText: string, ctx: CsvAuditContext): CsvAuditBa
       firstMileRmb: Math.max(0, firstMileRmb),
       lastMileBrl: Math.max(0, lastMileBrl),
       returnRatePct,
+      reverseShippingBrl: Math.max(0, reverseShippingBrl),
       affiliateCommissionPct: Math.max(0, affiliateCommissionPct),
       acosPct: Math.max(0, acosPct),
+      channelFeeOptions: rowChannelFeeOptions,
     });
     if (built.kind === 'error') {
       errors.push({ line: parsedRow.line, sku, reason: built.reason, message: ERROR_MESSAGES[built.reason] });
@@ -669,6 +812,10 @@ export function auditCsvBatch(csvText: string, ctx: CsvAuditContext): CsvAuditBa
       : result.netProfitBrl <= 0 && result.breakEvenPriceBrl !== null
         ? roundSafePrice(result.breakEvenPriceBrl)
         : null;
+    const cashLoss = result.netProfitBrl < 0 ? -result.netProfitBrl : 0;
+    const cliffDelta = cliffAlert !== null && cliffAlert.profitDeltaBrl > 0 ? cliffAlert.profitDeltaBrl : 0;
+    const unitBleedBrl = Math.max(cashLoss, cliffDelta);
+    const monthlyBleedBrl = round2(unitBleedBrl * monthlyUnits);
 
     rows.push({
       line: parsedRow.line,
@@ -689,19 +836,33 @@ export function auditCsvBatch(csvText: string, ctx: CsvAuditContext): CsvAuditBa
       netMarginPct: result.netMarginPct,
       breakEvenPriceBrl: result.breakEvenPriceBrl,
       recommendedSafePriceBrl,
+      monthlyUnits,
+      monthlyUnitsSource,
+      unitBleedBrl,
+      monthlyBleedBrl,
+      escapePriceBrl: cliffAlert?.escapePriceBrl ?? null,
       status,
       cliffAlert,
     });
   }
 
+  const lossCount = rows.filter(row => row.status === 'loss').length;
+  const thinCount = rows.filter(row => row.status === 'thin').length;
   const summary: CsvAuditSummary = {
     totalRows: rows.length + errors.length,
     auditedCount: rows.length,
-    lossCount: rows.filter(row => row.status === 'loss').length,
+    lossCount,
     cliffCount: rows.filter(row => row.status === 'cliff').length,
-    thinCount: rows.filter(row => row.status === 'thin').length,
+    thinCount,
     healthyCount: rows.filter(row => row.status === 'healthy').length,
     errorCount: errors.length,
+    lossOrThinCount: lossCount + thinCount,
+    bleedingSkuCount: rows.filter(row => row.monthlyBleedBrl > 0).length,
+    totalMonthlyBleedBrl: round2(rows.reduce((sum, row) => sum + row.monthlyBleedBrl, 0)),
+    totalMonthlyUnits: rows.reduce((sum, row) => sum + row.monthlyUnits, 0),
+    hasVolumeColumn: columns.monthlyUnits !== undefined,
+    defaultMonthlyUnits,
+    mappedFields,
   };
 
   return { delimiter: document.delimiter, rows, errors, summary };
@@ -726,14 +887,15 @@ function ptTemplate(): TemplateCopy {
   return {
     headers: [
       'SKU', 'Produto', 'Plataforma', 'Preço (BRL)', 'Custo (BRL)', 'Frete último trecho (BRL)',
-      'Origem', 'Destino', 'Regime', 'Devolução (%)', 'Afiliado (%)', 'ACOS (%)',
+      'Origem', 'Destino', 'Regime', 'Devolução (%)', 'Afiliado (%)', 'ACOS (%)', 'Vendas/mês', 'Fulfillment',
     ],
     rows: [
-      ['SHOPEE-82-PENHASCO', 'Kit organizador', 'Shopee', '82,00', '40,00', '5,00', 'SP', 'SP', 'Simples', '5', '0', '0'],
-      ['ML-79-PENHASCO', 'Fone bluetooth', 'Mercado Livre', '79,00', '30,00', '6,00', 'SP', 'RJ', 'Simples', '5', '0', '0'],
-      ['SHOPEE-49-SAUDAVEL', 'Luminária LED', 'Shopee', '49,90', '15,00', '4,00', 'SP', 'SP', 'Simples', '4', '0', '0'],
-      ['ML-119-LUCRO', 'Aspirador portátil', 'Mercado Livre', '119,90', '40,00', '6,00', 'SP', 'RS', 'Lucro Presumido', '4', '0', '0'],
-      ['TIKTOK-29-PERDA', 'Organizador de gaveta', 'TikTok Shop', '29,90', '25,00', '5,00', 'SP', 'SP', 'Simples', '8', '10', '0'],
+      ['SHOPEE-82-PENHASCO', 'Kit organizador', 'Shopee', '82,00', '40,00', '5,00', 'SP', 'SP', 'Simples', '5', '0', '0', '80', ''],
+      ['ML-79-PENHASCO', 'Fone bluetooth', 'Mercado Livre', '79,00', '30,00', '6,00', 'SP', 'RJ', 'Simples', '5', '0', '0', '60', 'Full'],
+      ['AMZ-82-PENHASCO', 'Garrafa térmica', 'Amazon', '82,00', '30,00', '6,00', 'SP', 'SP', 'Simples', '5', '0', '0', '50', 'FBA'],
+      ['SHOPEE-49-SAUDAVEL', 'Luminária LED', 'Shopee', '49,90', '15,00', '4,00', 'SP', 'SP', 'Simples', '4', '0', '0', '120', ''],
+      ['ML-119-LUCRO', 'Aspirador portátil', 'Mercado Livre', '119,90', '40,00', '6,00', 'SP', 'RS', 'Lucro Presumido', '4', '0', '0', '40', 'Full'],
+      ['TIKTOK-29-PERDA', 'Organizador de gaveta', 'TikTok Shop', '29,90', '25,00', '5,00', 'SP', 'SP', 'Simples', '8', '10', '0', '70', ''],
     ],
   };
 }
@@ -742,14 +904,15 @@ function zhTemplate(): TemplateCopy {
   return {
     headers: [
       'SKU', '商品', '平台', '售价 (BRL)', '采购成本 (RMB)', '头程 (RMB)', '尾程 (BRL)',
-      '发货州', '目的州', '税制', '退货率 (%)', '达人佣金 (%)', '广告 (%)',
+      '发货州', '目的州', '税制', '退货率 (%)', '达人佣金 (%)', '广告 (%)', '月销量', '发货方式',
     ],
     rows: [
-      ['SHOPEE-82-CLIFF', '收纳套装', 'Shopee', '82.00', '40.00', '0.00', '5.00', 'SP', 'SP', 'Simples', '5', '0', '0'],
-      ['ML-79-CLIFF', '蓝牙耳机', 'Mercado Livre', '79.00', '24.00', '0.00', '6.00', 'SP', 'RJ', 'Simples', '5', '0', '0'],
-      ['SHOPEE-49-HEALTHY', 'LED 灯', 'Shopee', '49.90', '12.00', '0.00', '4.00', 'SP', 'SP', 'Simples', '4', '0', '0'],
-      ['ML-119-HEALTHY', '便携吸尘器', 'Mercado Livre', '119.90', '32.00', '0.00', '6.00', 'SP', 'RS', 'Lucro Presumido', '4', '0', '0'],
-      ['TIKTOK-29-LOSS', '抽屉收纳盒', 'TikTok Shop', '29.90', '20.00', '0.00', '5.00', 'SP', 'SP', 'Simples', '8', '10', '0'],
+      ['SHOPEE-82-CLIFF', '收纳套装', 'Shopee', '82.00', '40.00', '0.00', '5.00', 'SP', 'SP', 'Simples', '5', '0', '0', '80', ''],
+      ['ML-79-CLIFF', '蓝牙耳机', 'Mercado Livre', '79.00', '24.00', '0.00', '6.00', 'SP', 'RJ', 'Simples', '5', '0', '0', '60', 'Full'],
+      ['AMZ-82-CLIFF', '保温杯', 'Amazon', '82.00', '24.00', '0.00', '6.00', 'SP', 'SP', 'Simples', '5', '0', '0', '50', 'FBA'],
+      ['SHOPEE-49-HEALTHY', 'LED 灯', 'Shopee', '49.90', '12.00', '0.00', '4.00', 'SP', 'SP', 'Simples', '4', '0', '0', '120', ''],
+      ['ML-119-HEALTHY', '便携吸尘器', 'Mercado Livre', '119.90', '32.00', '0.00', '6.00', 'SP', 'RS', 'Lucro Presumido', '4', '0', '0', '40', 'Full'],
+      ['TIKTOK-29-LOSS', '抽屉收纳盒', 'TikTok Shop', '29.90', '20.00', '0.00', '5.00', 'SP', 'SP', 'Simples', '8', '10', '0', '70', ''],
     ],
   };
 }
@@ -804,24 +967,56 @@ const CHANNEL_LABELS: Readonly<Record<SalesChannel, string>> = {
   amazon_br: 'Amazon',
 };
 
+function reportMoney(value: number, locale: Locale): string {
+  return `R$ ${formatDecimal(value, 2, locale)}`;
+}
+
+function diagnosticNote(row: CsvAuditRow, locale: Locale): string {
+  if (row.cliffAlert) {
+    const cliff = reportMoney(row.cliffAlert.cliffPriceBrl, locale);
+    const below = reportMoney(row.cliffAlert.recommendedPriceBrl, locale);
+    const escape = reportMoney(row.cliffAlert.escapePriceBrl, locale);
+    return locale === 'pt-BR'
+      ? `No degrau de ${cliff}: baixe para ${below} ou suba para ${escape}`
+      : `踩中 ${cliff} 悬崖：降到 ${below} 或涨到 ${escape}`;
+  }
+  if (row.status === 'loss') {
+    if (row.breakEvenPriceBrl === null) return locale === 'pt-BR' ? 'Sem preço de equilíbrio com estes custos' : '当前成本下无保本价';
+    return locale === 'pt-BR' ? `Equilíbrio em ${reportMoney(row.breakEvenPriceBrl, locale)}` : `保本价 ${reportMoney(row.breakEvenPriceBrl, locale)}`;
+  }
+  if (row.status === 'thin') return locale === 'pt-BR' ? 'Margem abaixo de 15%' : '净利率低于 15%';
+  return '';
+}
+
+export function formatAuditDiagnosticShareText(result: CsvAuditBatchResult, locale: Locale): string {
+  const summary = result.summary;
+  const bleed = fmtBrl(summary.totalMonthlyBleedBrl, 2, locale);
+  if (locale === 'pt-BR') {
+    return `Resumo Rockmount da auditoria de SKUs: ${summary.totalRows} SKUs analisados, ${summary.cliffCount} no degrau de R$79/R$80, ${summary.lossOrThinCount} em prejuízo ou margem fina, vazamento estimado de ${bleed}/mês. Quero um plano de reprecificação e diagnóstico profundo.`;
+  }
+  return `Rockmount SKU 体检摘要：共扫描 ${summary.totalRows} 个 SKU，踩中 R$79/R$80 悬崖 ${summary.cliffCount} 个，亏损或薄利 ${summary.lossOrThinCount} 个，预计每月失血 ${bleed}。请帮我制定调价与自动巡检方案。`;
+}
+
 export function exportAuditReportCsv(result: CsvAuditBatchResult, locale: Locale): string {
   const delimiter: CsvDelimiter = locale === 'pt-BR' ? ';' : ',';
   const headers = locale === 'pt-BR'
-    ? ['Linha', 'SKU', 'Plataforma', 'Preço (BRL)', 'Lucro líquido (BRL)', 'Margem líquida (%)', 'Status', 'Preço seguro (BRL)', 'Preço do penhasco (BRL)']
-    : ['行号', 'SKU', '平台', '售价 (BRL)', '净利 (BRL)', '净利率 (%)', '状态', '建议安全价 (BRL)', '悬崖价 (BRL)'];
+    ? ['SKU', 'Canal', 'Preço (BRL)', 'Vendas/mês', 'Lucro líquido (BRL)', 'Margem líquida (%)', 'Status', 'Vazamento mensal (BRL)', 'Preço seguro (BRL)', 'Preço de escape (BRL)', 'Nota de diagnóstico']
+    : ['SKU', '平台', '售价 (BRL)', '月销量', '单件净利 (BRL)', '净利率 (%)', '状态', '月失血 (BRL)', '建议安全价 (BRL)', '逃逸价 (BRL)', '诊断提示'];
 
   const lines: string[] = [headers.map(header => renderReportCell(textCell(header), delimiter)).join(delimiter)];
   for (const row of result.rows) {
     const cells: ReportCell[] = [
-      numberCell(row.line, 0, locale),
       textCell(row.sku),
       textCell(CHANNEL_LABELS[row.channel]),
       numberCell(row.sellingPriceBrl, 2, locale),
+      numberCell(row.monthlyUnits, Number.isInteger(row.monthlyUnits) ? 0 : 2, locale),
       numberCell(row.netProfitBrl, 2, locale),
       numberCell(row.netMarginPct, 2, locale),
       textCell(STATUS_LABELS[locale][row.status]),
+      numberCell(row.monthlyBleedBrl, 2, locale),
       numberCell(row.recommendedSafePriceBrl, 2, locale),
-      numberCell(row.cliffAlert?.cliffPriceBrl ?? null, 2, locale),
+      numberCell(row.escapePriceBrl, 2, locale),
+      textCell(diagnosticNote(row, locale)),
     ];
     lines.push(cells.map(cell => renderReportCell(cell, delimiter)).join(delimiter));
   }
