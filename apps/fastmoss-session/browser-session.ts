@@ -1,9 +1,16 @@
-// FastMoss browser session lifecycle: login -> detect gate -> solve captcha via
-// vision -> verify the pass -> persist FASTMOSS_COOKIE for the market-intel connector.
-import { chromium, type BrowserContext, type Page } from 'playwright-core';
+// FastMoss site session adapter: login -> probe gate -> open Tencent widget
+// -> verify pass -> persist FASTMOSS_COOKIE for the market-intel connector.
+// Delegates all generic visual-captcha capture/solve mechanics to packages/visual-captcha.
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
+import {
+  getSharedVisionBackend,
+  solveChallenge,
+  TENCENT_ICON_SELECTOR,
+  tencentIconClickAdapter,
+  type SiteOpenOutcome,
+  type SiteSessionHandler,
+} from '../../packages/visual-captcha/index.ts';
 import { readFastmossEnv, writeFastmossCookie, extractFdTk, fastmossEnvPath, type FastmossEnvValues } from './credentials.ts';
-import { createVisionBackend } from './vision.ts';
-import { solveTencentCaptcha } from './captcha-solver.ts';
 
 const BASE_URL = 'https://www.fastmoss.com';
 const GATE_PROBE_URL = `${BASE_URL}/api/goods/saleRank?page=1&pagesize=10&order=1%2C2&date_type=1&date_value=__DATE__&region=BR`;
@@ -112,8 +119,6 @@ function browserLaunchOptions(env: NodeJS.ProcessEnv): Parameters<typeof chromiu
   return opts;
 }
 
-const CAPTCHA_WIDGET_SELECTOR = '.tencent-captcha-dy__image-area, [class*="tencent-captcha"][class*="image-area"]';
-
 // When the site does not open its own captcha modal (rare), inject the Tencent
 // SDK directly and show a challenge; the ticket is stored on window.__capRes.
 async function triggerCaptchaManually(page: Page): Promise<string> {
@@ -145,11 +150,18 @@ async function triggerCaptchaManually(page: Page): Promise<string> {
 // what the frontend does after a successful solve.
 async function submitCaptchaTicket(page: Page, challengeId: number | undefined): Promise<boolean> {
   if (challengeId === undefined) return false;
-  let ticket: { ticket?: string; randstr?: string; ret?: number } | null;
-  try {
-    ticket = (await page.evaluate('window.__capRes || null')) as { ticket?: string; randstr?: string; ret?: number } | null;
-  } catch {
-    return false;
+  type CaptchaTicket = { ticket?: string; randstr?: string; ret?: number } | null;
+  let ticket: CaptchaTicket = null;
+  // The TCaptcha success callback fires slightly after the success overlay paints.
+  const deadline = Date.now() + 4_000;
+  while (Date.now() < deadline) {
+    try {
+      ticket = (await page.evaluate('window.__capRes || null')) as CaptchaTicket;
+    } catch {
+      return false;
+    }
+    if (ticket?.ticket && ticket.randstr) break;
+    await new Promise(resolve => setTimeout(resolve, 200));
   }
   if (!ticket?.ticket || !ticket.randstr) return false;
   const body = {
@@ -185,10 +197,127 @@ async function submitCaptchaTicket(page: Page, challengeId: number | undefined):
   }
 }
 
+interface PreparedSession {
+  envPath: string;
+  fdTk: string;
+  cookie: string;
+  challengeId: number | undefined;
+  alreadyOpen: boolean;
+}
+
+async function prepareSession(opts: { force?: boolean }): Promise<PreparedSession | { error: EnsureResult }> {
+  const envPath = fastmossEnvPath();
+  const creds = readFastmossEnv(envPath);
+  const resolved = await resolveFdTk(creds);
+  if (!resolved.cookie || !resolved.fdTk) {
+    return { error: { status: 'failed', reason: resolved.reason ?? 'no_credentials', envPath } };
+  }
+  let fdTk = resolved.fdTk;
+  let cookie = resolved.cookie;
+
+  let probe = await probeGate(cookie);
+  if (!opts.force && probe.open) {
+    writeFastmossCookie(cookie, envPath);
+    return { envPath, fdTk, cookie, challengeId: probe.challengeId, alreadyOpen: true };
+  }
+
+  if (creds.account && creds.password) {
+    const fresh = await login(creds.account, creds.password);
+    if (fresh.token && fresh.token !== fdTk) {
+      fdTk = fresh.token;
+      cookie = `fd_tk=${fdTk}`;
+      probe = await probeGate(cookie);
+      if (!opts.force && probe.open) {
+        writeFastmossCookie(cookie, envPath);
+        return { envPath, fdTk, cookie, challengeId: probe.challengeId, alreadyOpen: true };
+      }
+    }
+  }
+
+  return { envPath, fdTk, cookie, challengeId: probe.challengeId, alreadyOpen: false };
+}
+
+interface OpenedBrowser {
+  browser: Browser;
+  context: BrowserContext;
+  page: Page;
+  close: () => Promise<void>;
+}
+
+async function openSaleslistWithChallenge(fdTk: string): Promise<OpenedBrowser | { reason: string }> {
+  const launchOpts = browserLaunchOptions(process.env);
+  const browser = await chromium.launch(launchOpts);
+  let context: BrowserContext | null = null;
+  const closeAll = async () => {
+    if (context) {
+      await context.close().catch(() => undefined);
+      context = null;
+    }
+    await browser.close().catch(() => undefined);
+  };
+
+  try {
+    context = await browser.newContext({
+      viewport: { width: 1360, height: 820 },
+      deviceScaleFactor: 1,
+      locale: 'pt-BR',
+    });
+    await context.addCookies([{ name: 'fd_tk', value: fdTk, domain: '.fastmoss.com', path: '/' }]);
+    const page: Page = await context.newPage();
+    await page.goto(SALESLIST_URL, { waitUntil: 'domcontentloaded', timeout: 45_000 });
+
+    try {
+      await page.waitForSelector(TENCENT_ICON_SELECTOR, { state: 'visible', timeout: 25_000 });
+    } catch {
+      const triggered = await triggerCaptchaManually(page);
+      if (triggered !== 'shown') {
+        await closeAll();
+        return { reason: `captcha_trigger_failed:${triggered}` };
+      }
+    }
+
+    return { browser, context, page, close: closeAll };
+  } catch (error) {
+    await closeAll();
+    return { reason: `browser_error: ${error instanceof Error ? error.message : 'unknown'}`.slice(0, 200) };
+  }
+}
+
+async function finalizeFastmossPass(
+  page: Page,
+  session: Pick<PreparedSession, 'cookie' | 'challengeId' | 'envPath'>,
+  solved: boolean,
+  extra: { attempts?: number; reason?: string; vision?: string } = {},
+): Promise<EnsureResult> {
+  if (solved && session.challengeId !== undefined) {
+    await submitCaptchaTicket(page, session.challengeId);
+  }
+  await page.waitForTimeout(2_000).catch(() => undefined);
+
+  if (!(await probeGate(session.cookie)).open) {
+    return {
+      status: 'failed',
+      solved,
+      ...(extra.attempts !== undefined ? { attempts: extra.attempts } : {}),
+      reason: solved ? 'gate_still_blocked_after_solve' : (extra.reason ?? 'captcha_not_solved'),
+      ...(extra.vision ? { vision: extra.vision } : {}),
+      envPath: session.envPath,
+    };
+  }
+
+  writeFastmossCookie(session.cookie, session.envPath);
+  return {
+    status: 'verified',
+    solved,
+    ...(extra.attempts !== undefined ? { attempts: extra.attempts } : {}),
+    cookieWritten: true,
+    ...(extra.vision ? { vision: extra.vision } : {}),
+    envPath: session.envPath,
+  };
+}
+
 let inflight: Promise<EnsureResult> | null = null;
 
-// Ensures a verified FastMoss session exists: returns FASTMOSS_COOKIE-ready cookie.
-// Concurrent calls share one verification run.
 export function ensureFastmossSession(opts: { force?: boolean } = {}): Promise<EnsureResult> {
   if (inflight && !opts.force) return inflight;
   inflight = runEnsure(opts).finally(() => {
@@ -198,108 +327,76 @@ export function ensureFastmossSession(opts: { force?: boolean } = {}): Promise<E
 }
 
 async function runEnsure(opts: { force?: boolean }): Promise<EnsureResult> {
-  const envPath = fastmossEnvPath();
-  const creds = readFastmossEnv(envPath);
-  const resolved = await resolveFdTk(creds);
-  if (!resolved.cookie || !resolved.fdTk) {
-    return { status: 'failed', reason: resolved.reason ?? 'no_credentials', envPath };
-  }
-  let fdTk = resolved.fdTk;
-  let cookie = resolved.cookie;
-
-  let probe = await probeGate(cookie);
-  if (!opts.force && probe.open) {
-    writeFastmossCookie(cookie, envPath);
-    return { status: 'verified', alreadyValid: true, cookieWritten: true, envPath };
+  const prepared = await prepareSession(opts);
+  if ('error' in prepared) return prepared.error;
+  if (prepared.alreadyOpen) {
+    return { status: 'verified', alreadyValid: true, cookieWritten: true, envPath: prepared.envPath };
   }
 
-  // A stored fd_tk may be dead server-side; refresh it before burning captcha attempts.
-  if (creds.account && creds.password) {
-    const fresh = await login(creds.account, creds.password);
-    if (fresh.token && fresh.token !== fdTk) {
-      fdTk = fresh.token;
-      cookie = `fd_tk=${fdTk}`;
-      probe = await probeGate(cookie);
-      if (!opts.force && probe.open) {
-        writeFastmossCookie(cookie, envPath);
-        return { status: 'verified', alreadyValid: true, cookieWritten: true, envPath };
-      }
-    }
-  }
-  const challengeId = probe.challengeId;
-
-  const launchOpts = browserLaunchOptions(process.env);
-  let context: BrowserContext | null = null;
-  try {
-    const browser = await chromium.launch(launchOpts);
-    context = await browser.newContext({
-      viewport: { width: 1360, height: 820 },
-      deviceScaleFactor: 1,
-      locale: 'pt-BR',
-    });
-    await context.addCookies([
-      { name: 'fd_tk', value: fdTk, domain: '.fastmoss.com', path: '/' },
-    ]);
-    const page: Page = await context.newPage();
-    await page.goto(SALESLIST_URL, { waitUntil: 'domcontentloaded', timeout: 45_000 });
-
-    // Primary path: the site's own flow opens the captcha modal after the gated
-    // endpoint answers MSG_SAFE_0001. Give it a window to appear.
-    try {
-      await page.waitForSelector(CAPTCHA_WIDGET_SELECTOR, { state: 'visible', timeout: 25_000 });
-    } catch {
-      // Fallback: drive the Tencent SDK ourselves and capture the ticket.
-      const triggered = await triggerCaptchaManually(page);
-      if (triggered !== 'shown') {
-        await context.close();
-        context = null;
-        return { status: 'failed', reason: `captcha_trigger_failed:${triggered}`, envPath };
-      }
-    }
-
-    const vision = createVisionBackend();
-    const solved = await solveTencentCaptcha(page, vision, { maxAttempts: 5 });
-
-    // When we drove the widget ourselves the frontend never submits the ticket;
-    // mirror /api/captcha/verify with the captured challenge id.
-    if (solved.solved && challengeId !== undefined) {
-      await submitCaptchaTicket(page, challengeId);
-    }
-
-    await page.waitForTimeout(2_000).catch(() => undefined);
-    await context.close().catch(() => undefined);
-    context = null;
-
-    // The gate probe is the real arbiter — even a mid-solve navigation crash can
-    // leave a verified pass behind (the frontend reloads after a successful verify).
-    const visionUsed = vision.usedName ?? vision.name;
-    if (!(await probeGate(cookie)).open) {
-      return {
-        status: 'failed',
-        solved: solved.solved,
-        attempts: solved.attempts,
-        reason: solved.solved ? 'gate_still_blocked_after_solve' : (solved.reason ?? 'captcha_not_solved'),
-        vision: visionUsed,
-        envPath,
-      };
-    }
-    writeFastmossCookie(cookie, envPath);
-    return { status: 'verified', solved: solved.solved, attempts: solved.attempts, cookieWritten: true, vision: visionUsed, envPath };
-  } catch (error) {
-    // Still probe once: a navigation crash may follow a successful verify.
-    const open = await probeGate(cookie).then(p => p.open).catch(() => false);
+  const opened = await openSaleslistWithChallenge(prepared.fdTk);
+  if ('reason' in opened) {
+    const open = await probeGate(prepared.cookie).then(p => p.open).catch(() => false);
     if (open) {
-      writeFastmossCookie(cookie, envPath);
-      return { status: 'verified', cookieWritten: true, envPath };
+      writeFastmossCookie(prepared.cookie, prepared.envPath);
+      return { status: 'verified', cookieWritten: true, envPath: prepared.envPath };
+    }
+    return { status: 'failed', reason: opened.reason, envPath: prepared.envPath };
+  }
+
+  try {
+    const vision = getSharedVisionBackend();
+    const solved = await solveChallenge(opened.page, tencentIconClickAdapter, vision, { maxAttempts: 5 });
+    const result = await finalizeFastmossPass(opened.page, prepared, solved.solved, {
+      attempts: solved.attempts,
+      ...(solved.reason ? { reason: solved.reason } : {}),
+      vision: solved.vision ?? vision.usedName ?? vision.name,
+    });
+    return result;
+  } catch (error) {
+    const open = await probeGate(prepared.cookie).then(p => p.open).catch(() => false);
+    if (open) {
+      writeFastmossCookie(prepared.cookie, prepared.envPath);
+      return { status: 'verified', cookieWritten: true, envPath: prepared.envPath };
     }
     return {
       status: 'failed',
       reason: `browser_error: ${error instanceof Error ? error.message : 'unknown'}`.slice(0, 200),
-      envPath,
+      envPath: prepared.envPath,
     };
   } finally {
-    if (context) await context.close().catch(() => undefined);
+    await opened.close();
   }
+}
+
+export async function openFastmossInteractive(opts: { force?: boolean } = {}): Promise<SiteOpenOutcome> {
+  const prepared = await prepareSession(opts);
+  if ('error' in prepared) {
+    return { status: 'failed', reason: prepared.error.reason ?? 'prepare_failed', detail: { ...prepared.error } };
+  }
+  if (prepared.alreadyOpen) {
+    return {
+      status: 'already_valid',
+      detail: { status: 'verified', alreadyValid: true, cookieWritten: true, envPath: prepared.envPath },
+    };
+  }
+
+  const opened = await openSaleslistWithChallenge(prepared.fdTk);
+  if ('reason' in opened) {
+    return { status: 'failed', reason: opened.reason, detail: { envPath: prepared.envPath } };
+  }
+
+  return {
+    status: 'challenge_ready',
+    context: {
+      page: opened.page,
+      adapter: tencentIconClickAdapter,
+      finalize: async solved => {
+        const res = await finalizeFastmossPass(opened.page, prepared, solved, { vision: 'mcp-harness' });
+        return { ...res };
+      },
+      close: opened.close,
+    },
+  };
 }
 
 export interface SessionInfo {
@@ -314,8 +411,8 @@ export async function sessionStatus(): Promise<SessionInfo> {
   const envPath = fastmossEnvPath();
   const creds = readFastmossEnv(envPath);
   const cookie = extractFdTk(creds.cookie) ?? creds.token;
-  const vision = createVisionBackend();
-  const visionBackends = 'describe' in vision && typeof vision.describe === 'function' ? vision.describe() : vision.name;
+  const vision = getSharedVisionBackend();
+  const visionBackends = typeof vision.describe === 'function' ? vision.describe() : vision.name;
   return {
     envPath,
     hasCookie: Boolean(creds.cookie),
@@ -324,3 +421,11 @@ export async function sessionStatus(): Promise<SessionInfo> {
     visionBackends,
   };
 }
+
+export const fastmossSiteHandler: SiteSessionHandler = {
+  id: 'fastmoss',
+  description: 'FastMoss Brazil login gate (Tencent icon-click captcha) with automatic fd_tk cookie persistence.',
+  status: async () => ({ ...(await sessionStatus()) }),
+  ensure: async opts => ({ ...(await ensureFastmossSession(opts)) }),
+  openForInteractiveSolve: openFastmossInteractive,
+};

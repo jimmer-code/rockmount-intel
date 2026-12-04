@@ -1,20 +1,56 @@
-# FastMoss Session Service（验证码自动过检服务）
+# FastMoss Session Service & Visual Captcha MCP
 
-FastMoss 的风控（腾讯防水墙）会对登录态的 API 请求弹出人工验证：API 返回 `MSG_SAFE_0001`，前端弹出「按顺序点击图标」的点选验证码。**本服务用视觉模型自动完成这个验证**，验证通过后 WAF 会对该 `fd_tk` 会话放行一段时间，market-intel 采集器即可无人值守跑通。
+FastMoss 的风控（腾讯防水墙）会对登录态的 API 请求弹出人工验证：API 返回 `MSG_SAFE_0001`，前端弹出「按顺序点击图标」的点选验证码。
 
-## 工作原理（已在 2026-12-04 实测验证）
+本服务基于通用验证码包 [packages/visual-captcha](../../packages/visual-captcha/index.ts) 构建，提供两种接入模式：
+- **MCP Server（推荐给任意 AI Harness）**：控制反转模式——打开浏览器并把验证码截图直接作为 MCP 原生 `image` 返回给当前 Harness，由当前模型自己看图算坐标，再调 `captcha_click` 提交点击。**零额外 API Key、不挑 Harness、无重型子进程探测链**。
+- **本地 HTTP / CLI（给无人值守爬虫）**：`market-intel` 连接器被拦时自动 `POST /ensure`，通过标准 Vision HTTP API（`gemini-api` / `gemini-rest` / OpenAI 兼容端点）完成自动点击并写回 cookie。
 
-1. 连接器用 `fd_tk` 签名请求被拦端点（如 `/api/goods/saleRank`）→ `MSG_SAFE_0001`。
-2. 本服务在真实 Chrome 里登录态打开 `/pt/e-commerce/saleslist`，前端被 `MSG_SAFE_0001` 触发自动弹出腾讯验证码；若 25 秒内未弹出（例如放行仍有效但用了 `--force`），服务改为直接注入腾讯 SDK 自己拉起验证码，拿到 ticket 后代位提交 `/api/captcha/verify`。
-3. 截图验证码弹窗 → 视觉模型（默认 `gemini-api analyze`）按顺序返回目标图标坐标 → 拟人节奏点击 → 点 OK；失败自动重试（上限 5 轮）。
-4. 验证通过后服务端对该会话放行（实测：纯 `curl` 带同一 `fd_tk` 也能 200，放行不绑定 TLS 指纹，仅绑定会话）。
-5. 服务把 `FASTMOSS_COOKIE=fd_tk=...` 写回 `~/.rockmount/credentials/fastmoss.env`（0600），连接器自动优先使用。
+## 架构分层
 
-## 运行
+- `packages/visual-captcha/`（站点无关通用内核）：
+  - `adapters/tencent-icon.ts`：腾讯防水墙点选图标适配器（未来接入极验、滑块等只需新增 `ChallengeAdapter`）。
+  - `vision.ts`：无人值守纯视觉后端（`gemini-api` / `gemini-rest` / `openai` / `custom-cmd`），模块级单例缓存 `ChainVision` 状态。
+  - `solver.ts`：通用自动求解循环 `solveChallenge`。
+  - `session-store.ts`：带 TTL 回收的交互式两步会话管理器。
+  - `mcp-server.ts`：零依赖标准 MCP stdio server。
+- `apps/fastmoss-session/`（FastMoss 薄站点壳）：
+  - `browser-session.ts`：`fd_tk` 登录、gate 探活、手动注入腾讯 SDK、提交 `/api/captcha/verify`、写回 `~/.rockmount/credentials/fastmoss.env`（0600）。
+  - `server.ts` / `cli.ts`：暴露 `serve`（HTTP）、`mcp`（stdio MCP）、`ensure`、`status`。
+
+## 接入任意 Harness（MCP Server）
+
+在 Claude Code / Codex / Cursor / Kimi / Antigravity 等任意支持 MCP 的 Harness 里配置 stdio server：
+
+```json
+{
+  "mcpServers": {
+    "visual-captcha": {
+      "command": "node",
+      "args": ["/absolute/path/to/rockmount/apps/fastmoss-session/cli.ts", "mcp"]
+    }
+  }
+}
+```
+
+暴露的工具：
+
+| Tool | 用途 |
+|---|---|
+| `captcha_open` | 传 `{ "site": "fastmoss" }` 或通用 `{ "url": "https://...", "adapter": "tencent-icon" }`，返回 `sessionId` + 原生 PNG 截图（由当前 Harness 自己看图） |
+| `captcha_click` | 传 `{ "sessionId": "...", "points": [{"x": 100, "y": 120}, ...] }`，执行拟人点击 + 校验；通过后自动写回 cookie 并关浏览器，失败则返回刷新后的下一张 PNG |
+| `captcha_close` | 主动关闭会话并释放浏览器 |
+| `site_session_status` | 查看指定站点的凭据、gate 放行状态与无人值守视觉后端链 |
+| `site_session_ensure` | 兜底自动模式：调用配置的 Vision HTTP API 自动完成验证（适合无人值守或会拒答验证码控件的模型） |
+
+## 无人值守模式（HTTP / CLI）
 
 ```bash
 # 启动常驻 API（默认 127.0.0.1:8737）
 node apps/fastmoss-session/cli.ts serve
+
+# 启动 MCP stdio server
+node apps/fastmoss-session/cli.ts mcp
 
 # 一次性手动过检（调试用，--force 跳过已放行检查）
 node apps/fastmoss-session/cli.ts ensure [--force]
@@ -23,7 +59,7 @@ node apps/fastmoss-session/cli.ts ensure [--force]
 node apps/fastmoss-session/cli.ts status
 ```
 
-HTTP API：
+HTTP API（供 `packages/market-intel/connectors/fastmoss.ts` 自动调用）：
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -31,42 +67,25 @@ HTTP API：
 | GET | `/session` | 凭据与放行状态 |
 | POST | `/ensure` | 确保会话已放行；`{"force": true}` 强制重新验证 |
 
-`packages/market-intel` 的 fastmoss 连接器在被 `MSG_SAFE_0001` 拦截时会自动 `POST /ensure` 并重试一次（`FASTMOSS_SESSION_DISABLE=1` 可关闭）。服务没启动时健康检查 3 秒超时，不影响采集。
-
 ## 配置（均为可选环境变量）
+
+通用变量支持 `VISUAL_CAPTCHA_*` 前缀，同时向下兼容原 `FASTMOSS_VISION_*` 变量：
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `FASTMOSS_SESSION_PORT` | `8737` | API 端口 |
-| `FASTMOSS_VISION` | `auto` | 视觉后端：默认自动探测（见下）；也可钉死单个后端名 |
-| `FASTMOSS_VISION_GEMINI_BIN` | `~/.local/bin/gemini-api` | gemini-api CLI 路径覆盖 |
-| `FASTMOSS_VISION_MODEL` | 各后端默认 | 模型覆盖（一般不需要动） |
-| `FASTMOSS_VISION_CMD` | — | 自定义命令（独占模式），`{image}` `{prompt}` 占位符 |
-| `FASTMOSS_HEADLESS` | （有头） | 默认有头模式——headless Chromium 会被 EdgeOne 边缘拦截页挡掉；`1`/`true` 仅在你确认环境能过时才开 |
+| `FASTMOSS_SESSION_PORT` | `8737` | HTTP API 端口 |
+| `VISUAL_CAPTCHA_VISION` / `FASTMOSS_VISION` | `auto` | 无人值守视觉后端：`auto` / `gemini-api` / `gemini-rest` / `openai` |
+| `VISUAL_CAPTCHA_VISION_BASE_URL` / `FASTMOSS_VISION_BASE_URL` | `https://api.openai.com/v1` | OpenAI 兼容视觉端点（可接 OpenRouter / 硅基流动 / 本地 vLLM 等） |
+| `VISUAL_CAPTCHA_VISION_API_KEY` / `FASTMOSS_VISION_API_KEY` / `OPENAI_API_KEY` | — | OpenAI 兼容端点 API Key |
+| `GEMINI_API_KEY` / `GOOGLE_API_KEY` | — | Gemini REST API Key |
+| `VISUAL_CAPTCHA_VISION_MODEL` / `FASTMOSS_VISION_MODEL` | 各后端默认 | 模型覆盖 |
+| `VISUAL_CAPTCHA_VISION_CMD` / `FASTMOSS_VISION_CMD` | — | 自定义命令逃生舱（`{image}` `{prompt}` 占位符） |
+| `FASTMOSS_HEADLESS` | （有头） | 默认有头模式（headless Chromium 会被 EdgeOne 拦截） |
 | `FASTMOSS_BROWSER_CHANNEL` | `chrome` | playwright 浏览器 channel |
 | `FASTMOSS_BROWSER_EXECUTABLE` | — | 直接指定浏览器可执行文件 |
-| `FASTMOSS_DEBUG_DIR` | `$TMPDIR/fastmoss-session-debug` | 验证码截图留存目录 |
+| `VISUAL_CAPTCHA_DEBUG_DIR` / `FASTMOSS_DEBUG_DIR` | `$TMPDIR/visual-captcha-debug` | 自动模式验证码截图留存目录 |
 
-## 视觉后端自动匹配（零配置）
+## 接入新网站验证码
 
-默认 `auto` 模式不需要任何配置：服务按下面的顺序探测本机已有的 harness，用第一个能跑通的；某个后端挂掉（二进制不存在、退出码非零）会在进程内永久跳过，答非所问则临时换下一个。
-
-1. `gemini-api` CLI（`~/.local/bin/gemini-api` 或 PATH 上）
-2. 环境里有 `GEMINI_API_KEY` / `GOOGLE_API_KEY` → Gemini REST
-3. 环境里有 `OPENAI_API_KEY` → OpenAI 兼容 REST（`FASTMOSS_VISION_BASE_URL` 可换任意兼容端点）
-4. `codex` CLI（`codex exec -i`）
-5. `gemini` CLI（`gemini -p @file`）
-6. `kimi` CLI（`kimi -p`）
-7. `claude` CLI（`claude -p`）——排最后：实测 Anthropic 模型经常一眼认出验证码控件并拒绝作答，prompt 写法救不回来；只在前面的都没有时才试
-
-不需要指定模型：各后端用 harness 自己的默认模型。`GET /session`（或 `cli.ts status`）里的 `visionBackends` 字段可以看到本机探测到的链路和顺序。
-
-给截图的 prompt 刻意不提"captcha"——它本来就是一个纯粹的"按条带顺序找图标坐标"的视觉匹配任务，这样描述既准确又避免了部分模型的条件反射式拒答。
-
-## 依赖与边界
-
-- 依赖 `playwright-core` + 本机 Chrome（不下载浏览器二进制）。
-- 凭据只读本机 `~/.rockmount/credentials/fastmoss.env`，写回时保持 `0600`；绝不入库、不入 git。
-- 服务只绑定 `127.0.0.1`，不对外暴露。
-- 只处理 FastMoss 自己账号登录态下的验证流程，与 market-intel 连接器「不绕过反爬」的口径一致：连接器本身不做任何绕过，过检全部发生在这个独立服务里，等同于把原本的人工操作自动化。
-- 腾讯偶尔可能换成滑块等其他题型，目前只实现点选图标（subcapclass 2408，实测 FastMoss 当前唯一题型）；题型变化时 `ensure` 会失败并在 `reason` 中体现。
+1. 如果是新题型（如极验/滑块）：在 `packages/visual-captcha/adapters/` 下新增实现 `ChallengeAdapter` 接口的适配器并注册到 `ADAPTER_REGISTRY`。
+2. 如果是新站点：实现 `SiteSessionHandler`（只需 `status` / `ensure` / `openForInteractiveSolve`），注册进 `VisualCaptchaMcpServer({ sites: [...] })` 即可复用全套 MCP 交互与自动求解流程。
