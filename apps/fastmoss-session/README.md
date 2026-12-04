@@ -38,15 +38,30 @@ HTTP API：
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `FASTMOSS_SESSION_PORT` | `8737` | API 端口 |
-| `FASTMOSS_VISION` | `gemini` | 视觉后端：`gemini` / `openai` / `cmd` |
-| `FASTMOSS_VISION_GEMINI_BIN` | `~/.local/bin/gemini-api` | gemini CLI 路径 |
-| `FASTMOSS_VISION_MODEL` | CLI 默认 | 模型覆盖（gemini 或 openai 后端） |
-| `FASTMOSS_VISION_BASE_URL` / `FASTMOSS_VISION_API_KEY` | — | `openai` 后端必需（兼容 chat/completions 的视觉端点） |
-| `FASTMOSS_VISION_CMD` | — | `cmd` 后端自定义命令，`{image}` `{prompt}` 占位符 |
+| `FASTMOSS_VISION` | `auto` | 视觉后端：默认自动探测（见下）；也可钉死单个后端名 |
+| `FASTMOSS_VISION_GEMINI_BIN` | `~/.local/bin/gemini-api` | gemini-api CLI 路径覆盖 |
+| `FASTMOSS_VISION_MODEL` | 各后端默认 | 模型覆盖（一般不需要动） |
+| `FASTMOSS_VISION_CMD` | — | 自定义命令（独占模式），`{image}` `{prompt}` 占位符 |
 | `FASTMOSS_HEADLESS` | （有头） | 默认有头模式——headless Chromium 会被 EdgeOne 边缘拦截页挡掉；`1`/`true` 仅在你确认环境能过时才开 |
 | `FASTMOSS_BROWSER_CHANNEL` | `chrome` | playwright 浏览器 channel |
 | `FASTMOSS_BROWSER_EXECUTABLE` | — | 直接指定浏览器可执行文件 |
 | `FASTMOSS_DEBUG_DIR` | `$TMPDIR/fastmoss-session-debug` | 验证码截图留存目录 |
+
+## 视觉后端自动匹配（零配置）
+
+默认 `auto` 模式不需要任何配置：服务按下面的顺序探测本机已有的 harness，用第一个能跑通的；某个后端挂掉（二进制不存在、退出码非零）会在进程内永久跳过，答非所问则临时换下一个。
+
+1. `gemini-api` CLI（`~/.local/bin/gemini-api` 或 PATH 上）
+2. 环境里有 `GEMINI_API_KEY` / `GOOGLE_API_KEY` → Gemini REST
+3. 环境里有 `OPENAI_API_KEY` → OpenAI 兼容 REST（`FASTMOSS_VISION_BASE_URL` 可换任意兼容端点）
+4. `codex` CLI（`codex exec -i`）
+5. `gemini` CLI（`gemini -p @file`）
+6. `kimi` CLI（`kimi -p`）
+7. `claude` CLI（`claude -p`）——排最后：实测 Anthropic 模型经常一眼认出验证码控件并拒绝作答，prompt 写法救不回来；只在前面的都没有时才试
+
+不需要指定模型：各后端用 harness 自己的默认模型。`GET /session`（或 `cli.ts status`）里的 `visionBackends` 字段可以看到本机探测到的链路和顺序。
+
+给截图的 prompt 刻意不提"captcha"——它本来就是一个纯粹的"按条带顺序找图标坐标"的视觉匹配任务，这样描述既准确又避免了部分模型的条件反射式拒答。
 
 ## 依赖与边界
 

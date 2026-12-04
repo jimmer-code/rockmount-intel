@@ -20,7 +20,7 @@ summary: FastMoss 风控验证码（腾讯点选）的自动过检服务：视�
 - [x] 过检流程：探测 gate（`saleRank` 是否还返回 `MSG_SAFE_0001`）→ 被拦则刷新登录态拿 `fd_tk` → 有头 Chrome 打开 saleslist → 等站点自己弹验证码（25s 未弹则注入腾讯 SDK 手动拉起）→ 截图给视觉模型按序返回目标坐标 → 拟人节奏点击 + OK → 失败自动重试（上限 5 轮）。
 - [x] ticket 处理：站点自弹时前端自行提交 `/api/captcha/verify`；注入拉起时服务代位提交（challenge id 取自 `MSG_SAFE_0001` 响应的 `data.id`）。
 - [x] 通过后把 `FASTMOSS_COOKIE=fd_tk=...` 写回 `~/.rockmount/credentials/fastmoss.env`（保持 0600）。
-- [x] 视觉后端可插拔：默认 `gemini-api analyze` CLI；可选任意 OpenAI 兼容视觉端点或自定义命令。
+- [x] 视觉后端零配置自动匹配：按序探测本机 harness（`gemini-api` CLI → GEMINI/OPENAI API key → `codex`/`gemini`/`kimi`/`claude` CLI），死掉的后端进程内自动跳过；也可用 `FASTMOSS_VISION` 钉死单个后端。
 - [x] 连接器集成：`packages/market-intel/connectors/fastmoss.ts` 被拦时自动 `POST /ensure` 并重试一次采集；`FASTMOSS_SESSION_DISABLE=1` 关闭。
 
 ### 明确不做什么（边界）

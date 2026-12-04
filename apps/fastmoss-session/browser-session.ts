@@ -20,6 +20,7 @@ export interface EnsureResult {
   reason?: string;
   cookieWritten?: boolean;
   envPath?: string;
+  vision?: string;
   detail?: string;
 }
 
@@ -271,17 +272,19 @@ async function runEnsure(opts: { force?: boolean }): Promise<EnsureResult> {
 
     // The gate probe is the real arbiter — even a mid-solve navigation crash can
     // leave a verified pass behind (the frontend reloads after a successful verify).
+    const visionUsed = vision.usedName ?? vision.name;
     if (!(await probeGate(cookie)).open) {
       return {
         status: 'failed',
         solved: solved.solved,
         attempts: solved.attempts,
         reason: solved.solved ? 'gate_still_blocked_after_solve' : (solved.reason ?? 'captcha_not_solved'),
+        vision: visionUsed,
         envPath,
       };
     }
     writeFastmossCookie(cookie, envPath);
-    return { status: 'verified', solved: solved.solved, attempts: solved.attempts, cookieWritten: true, envPath };
+    return { status: 'verified', solved: solved.solved, attempts: solved.attempts, cookieWritten: true, vision: visionUsed, envPath };
   } catch (error) {
     // Still probe once: a navigation crash may follow a successful verify.
     const open = await probeGate(cookie).then(p => p.open).catch(() => false);
@@ -304,16 +307,20 @@ export interface SessionInfo {
   hasCookie: boolean;
   hasCredentials: boolean;
   gateOpen: boolean;
+  visionBackends: string;
 }
 
 export async function sessionStatus(): Promise<SessionInfo> {
   const envPath = fastmossEnvPath();
   const creds = readFastmossEnv(envPath);
   const cookie = extractFdTk(creds.cookie) ?? creds.token;
+  const vision = createVisionBackend();
+  const visionBackends = 'describe' in vision && typeof vision.describe === 'function' ? vision.describe() : vision.name;
   return {
     envPath,
     hasCookie: Boolean(creds.cookie),
     hasCredentials: Boolean((creds.account && creds.password) || creds.token || creds.cookie),
     gateOpen: cookie ? (await probeGate(`fd_tk=${cookie}`)).open : false,
+    visionBackends,
   };
 }
