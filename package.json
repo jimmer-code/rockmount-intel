@@ -1,0 +1,25 @@
+{
+  "name": "rockmount-intel",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.14.0 <25"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test:intel": "node --test 'packages/market-intel/**/*.test.ts'",
+    "test": "node --test 'packages/**/*.test.ts' 'apps/**/*.test.ts'",
+    "fastmoss-session": "node apps/fastmoss-session/cli.ts",
+    "fastmoss-session:serve": "node apps/fastmoss-session/cli.ts serve",
+    "fastmoss-session:mcp": "node apps/fastmoss-session/cli.ts mcp",
+    "fastmoss-session:ensure": "node apps/fastmoss-session/cli.ts ensure"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.4",
+    "typescript": "7.0.2"
+  },
+  "dependencies": {
+    "playwright-core": "1.65.1"
+  }
+}
