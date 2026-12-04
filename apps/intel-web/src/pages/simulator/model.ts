@@ -16,6 +16,13 @@ import {
 
 export type TaxKind = TaxRegimeInput['kind'];
 
+export const CHANNEL_NAME: Record<SalesChannel, string> = {
+  shopee_br: 'Shopee',
+  tiktok_shop_br: 'TikTok Shop',
+  mercadolivre: 'Mercado Livre',
+  amazon_br: 'Amazon',
+};
+
 export const TAX_KINDS: Record<SellerMode, readonly TaxKind[]> = {
   cn_crossborder: ['local_simples', 'local_lucro_presumido', 'remessa_conforme'],
   br_local: ['local_simples', 'local_lucro_presumido'],

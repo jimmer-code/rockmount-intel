@@ -1,322 +1,194 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useEdition, useSnapshot, useSnapshots } from '../app/data.tsx';
 import { Link, useLocation } from '../app/router.tsx';
-import type {
-  BriefingFact,
-  BriefingInsight,
-  ComexNcmSeries,
-  FactorDefinition,
-  OpportunityBoardEntry,
-  BrazilRetailCalendarEntry,
-} from '../data/contract.ts';
-import { factValue, sourceLabel } from '../domain/facts.ts';
-import { fmtCompact, fmtDate, fmtNumber, fmtPct, fmtSigned, fmtSignedPct } from '../domain/format.ts';
-import { coverage, weightedFactors } from '../domain/opportunity.ts';
+import type { BrazilRetailCalendarEntry, MacroLatestSnapshot, MacroSeriesPoint } from '../data/contract.ts';
+import { fmtBrl, fmtDate, fmtNumber, fmtPct, fmtSaoPaulo, fmtShortDate } from '../domain/format.ts';
 import { calendarTimelineWithLeadDays, dayOfYear, type CalendarMilestone } from '../domain/reference.ts';
-import { useI18n } from '../i18n/index.tsx';
+import { useI18n, type I18nKey, type Locale, type SellerMode, type Translate } from '../i18n/index.tsx';
 import { LineChart } from '../ui/LineChart.tsx';
-import { Bar, CloseButton, Delta, DivBar, PageHead, Panel, Spark, StatusIcon, Tile, useWidth } from '../ui/primitives.tsx';
+import { Delta, PageHead, Panel, Spark, Tile, useWidth } from '../ui/primitives.tsx';
 
-// ---------- signal types & fact categories ----------
+// ---------- FX & capital risk ----------
 
-const SIGNAL: Record<string, { label: string; tone: 'accent' | 'ink' | 'signal' | 'gold'; to: string | null }> = {
-  opportunity: { label: '机会', tone: 'accent', to: null },
-  demand: { label: '需求', tone: 'accent', to: null },
-  creator: { label: '达人', tone: 'accent', to: null },
-  supply: { label: '供给', tone: 'ink', to: '/pulse#imports' },
-  macro: { label: '汇率', tone: 'ink', to: '/' },
-  geo: { label: '地域', tone: 'gold', to: '/geo' },
-  risk: { label: '风险', tone: 'signal', to: null },
-  health: { label: '管线', tone: 'signal', to: null },
-};
+const VOLATILITY_ALERT_PCT = 6;
+const DAY_MS = 86_400_000;
 
-const signalOf = (type: string) => SIGNAL[type] ?? { label: type, tone: 'ink' as const, to: null };
-
-function insightLink(insight: BriefingInsight): string | null {
-  if (insight.relatedStateCode) return `/geo?uf=${encodeURIComponent(insight.relatedStateCode)}`;
-  return signalOf(insight.signalType).to;
+// The PTAX closes inside the 30 days ending at the latest one, the same window the exporter uses
+// for `usdBrl30dVolatilityPct`.
+function last30Days(series: readonly MacroSeriesPoint[]): MacroSeriesPoint[] {
+  const latest = series.at(-1);
+  if (!latest) return [];
+  const end = Date.parse(`${latest.period}T00:00:00Z`);
+  return series.filter(p => {
+    const at = Date.parse(`${p.period}T00:00:00Z`);
+    return Number.isFinite(at) && at >= end - 30 * DAY_MS && at <= end;
+  });
 }
 
-// ---------- fact tracing ----------
+function FxRisk({ latest: m, usdSeries, selic, ipca, sellerMode }: { latest: MacroLatestSnapshot; usdSeries: readonly MacroSeriesPoint[]; selic: readonly MacroSeriesPoint[]; ipca: readonly MacroSeriesPoint[]; sellerMode: SellerMode }) {
+  const { locale, t } = useI18n();
+  const window30 = useMemo(() => last30Days(usdSeries), [usdSeries]);
+  const values = window30.map(p => p.value);
+  const high = values.length ? Math.max(...values) : null;
+  const low = values.length ? Math.min(...values) : null;
+  const spreadPer1000 = high !== null && low !== null ? (high - low) * 1000 : null;
+  const vol = m.usdBrl30dVolatilityPct;
+  const crossborder = sellerMode === 'cn_crossborder';
+  const alert = vol !== null && vol >= VOLATILITY_ALERT_PCT;
 
-interface FactTrace {
-  facts: readonly BriefingFact[];
-  citedBy: Map<string, BriefingInsight[]>;
-  active: string | null;
-  open: (factId: string, anchor: HTMLElement) => void;
-}
-
-const FactContext = createContext<FactTrace | null>(null);
-
-function FactRef({ id }: { id: string }) {
-  const trace = useContext(FactContext);
-  if (!trace?.facts.some(f => f.factId === id)) return <span className="fact-ref fact-ref--dead">{id}</span>;
   return (
-    <button type="button" className="fact-ref" data-active={trace.active === id} onClick={e => trace.open(id, e.currentTarget)}>
-      {id}
-    </button>
+    <section className="section pulse-fx" aria-labelledby="pulse-fx-title">
+      <header className="pulse-section__head">
+        <h2 id="pulse-fx-title">{t('pulse.fx.title')}</h2>
+        <span className="muted small">{t('pulse.fx.source', { date: fmtDate(m.usdBrlDate, locale) })}</span>
+      </header>
+      {alert ? (
+        <div className={`sim-cliff ${vol >= VOLATILITY_ALERT_PCT * 1.5 ? 'sim-cliff--dead' : 'sim-cliff--near'}`} role="alert">
+          <b className="sim-cliff__title">{t('pulse.fx.alertTitle')}</b>
+          <p>{t('pulse.fx.alert', { pct: fmtPct(vol, 2, locale) })}</p>
+        </div>
+      ) : null}
+      <div className={`tiles ${crossborder ? 'tiles--5' : 'tiles--4'}`}>
+        <Tile
+          label="USD/BRL"
+          value={fmtNumber(m.usdBrl, 4, locale)}
+          sub={
+            <>
+              <Delta value={m.usdBrlDeltaPct} good="none" /> <Spark values={values} width={84} height={20} />
+            </>
+          }
+          foot={<>PTAX {m.usdBrlDate ? fmtDate(m.usdBrlDate, locale) : '—'}</>}
+        />
+        {crossborder ? (
+          <Tile
+            label="CNY/BRL"
+            value={fmtNumber(m.cnyBrlEstimate, 4, locale)}
+            sub={<span className="muted">¥10,000 = {fmtBrl((m.cnyBrlEstimate ?? 0) * 10000, 0, locale)}</span>}
+          />
+        ) : null}
+        <Tile
+          label={t('pulse.fx.vol')}
+          value={<span className={alert ? 'geo-risk' : ''}>{fmtPct(vol, 2, locale)}</span>}
+          sub={<span className="muted">{alert ? t('pulse.fx.volHigh', { pct: VOLATILITY_ALERT_PCT }) : t('pulse.fx.volCalm', { pct: VOLATILITY_ALERT_PCT })}</span>}
+          foot={high !== null && low !== null ? `${fmtNumber(low, 4, locale)} – ${fmtNumber(high, 4, locale)}` : undefined}
+        />
+        {crossborder ? (
+          <Tile label={t('pulse.fx.spread')} value={fmtBrl(spreadPer1000, 2, locale)} sub={<span className="muted">{t('pulse.fx.spreadSub')}</span>} />
+        ) : null}
+        <Tile
+          label={t('pulse.fx.capital')}
+          value={
+            <>
+              {fmtPct(m.selicPct, 2, locale)} <span className="tile__unit">{t('pulse.fx.perYear')}</span>
+            </>
+          }
+          sub={
+            <span className="muted">
+              IPCA {fmtPct(m.ipcaMonthlyPct, 2, locale)} {t('pulse.fx.perMonth')}
+              {ipca.length > 1 ? <Spark values={ipca.map(p => p.value)} width={64} height={18} kind="bars" /> : null}
+            </span>
+          }
+          foot={selic.length > 1 ? <Spark values={selic.map(p => p.value)} width={96} height={18} /> : undefined}
+        />
+      </div>
+      <Panel title={t('pulse.fx.chart')} meta={t('pulse.fx.chartMeta', { count: window30.length })}>
+        <LineChart
+          label={t('pulse.fx.chart')}
+          points={window30.map(p => ({ label: fmtShortDate(p.period, locale), value: p.value }))}
+          format={v => fmtNumber(v, 4, locale)}
+          height={240}
+        />
+      </Panel>
+    </section>
   );
 }
 
-function FactPopover({ fact, anchor, citedBy, onClose }: { fact: BriefingFact; anchor: HTMLElement; citedBy: BriefingInsight[]; onClose: () => void }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+// ---------- prep lead-time calendar ----------
 
-  useEffect(() => {
-    const place = () => {
-      const rect = anchor.getBoundingClientRect();
-      const width = Math.min(320, window.innerWidth - 24);
-      setPos({
-        top: rect.bottom + window.scrollY + 8,
-        left: Math.max(12, Math.min(rect.left + window.scrollX - 16, window.scrollX + window.innerWidth - width - 12)),
-      });
-    };
-    place();
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
-    const onDown = (e: PointerEvent) => {
-      if (!ref.current?.contains(e.target as Node) && !anchor.contains(e.target as Node)) onClose();
-    };
-    window.addEventListener('resize', place);
-    window.addEventListener('keydown', onKey);
-    window.addEventListener('pointerdown', onDown);
-    return () => {
-      window.removeEventListener('resize', place);
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('pointerdown', onDown);
-    };
-  }, [anchor, onClose]);
+type PresetKey = 'sea_80d' | 'air_15d' | 'local_7d';
 
-  useEffect(() => {
-    if (pos) ref.current?.focus();
-  }, [pos]);
+const PREP_PRESETS: Record<PresetKey, { label: I18nKey; days: number; breakdown: I18nKey | null }> = {
+  sea_80d: { label: 'pulse.prep.sea', days: 80, breakdown: 'pulse.prep.seaBreakdown' },
+  air_15d: { label: 'pulse.prep.air', days: 15, breakdown: null },
+  local_7d: { label: 'pulse.prep.local', days: 7, breakdown: null },
+};
 
-  if (!pos) return null;
+const PRESET_ORDER: readonly PresetKey[] = ['sea_80d', 'air_15d', 'local_7d'];
+const DEFAULT_PRESET: Record<SellerMode, PresetKey> = { cn_crossborder: 'sea_80d', br_local: 'local_7d' };
+const MIN_LEAD = 1;
+const MAX_LEAD = 180;
+
+const MONTH_START = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+const ROW_H = 22;
+
+function milestoneLabel(m: CalendarMilestone, locale: Locale): string {
+  return locale === 'pt-BR' ? m.entry.labelPt : m.label;
+}
+
+function monthLabel(index: number, locale: Locale): string {
+  return locale === 'pt-BR'
+    ? new Date(Date.UTC(2026, index, 1)).toLocaleString('pt-BR', { month: 'short', timeZone: 'UTC' }).replace('.', '')
+    : `${index + 1}月`;
+}
+
+function NextPeak({ milestone: m, leadDays, t, locale }: { milestone: CalendarMilestone; leadDays: number; t: Translate; locale: Locale }) {
+  const closed = m.daysToCutoff < 0;
+  const label = milestoneLabel(m, locale);
   return (
-    <div ref={ref} className="fact-pop" role="dialog" aria-label={`事实 ${fact.factId}`} tabIndex={-1} style={pos}>
-      <div className="fact-pop__head">
-        <span className="mono">{fact.factId}</span>
-        <CloseButton onClick={onClose} />
+    <div className={`peak ${closed ? 'peak--closed' : 'peak--open'}`} role="status">
+      <div className="peak__main">
+        <span className="peak__kicker">{t('pulse.prep.nextKicker', { days: leadDays })}</span>
+        <p className="peak__headline">
+          {closed ? t('pulse.prep.closed', { name: label, days: -m.daysToCutoff }) : t('pulse.prep.open', { name: label, days: m.daysToCutoff })}
+        </p>
+        {closed ? <p className="peak__advice">{t('pulse.prep.closedAdvice')}</p> : null}
       </div>
-      <p className="fact-pop__label">{fact.label}</p>
-      <div className="fact-pop__value fig">{factValue(fact)}</div>
-      <dl className="fact-pop__grid">
-        <dt>原始值</dt>
-        <dd className="mono">{String(fact.value)}</dd>
-        <dt>来源</dt>
-        <dd>{sourceLabel(fact.source)}</dd>
-        <dt>期间</dt>
-        <dd className="mono">{fact.period}</dd>
-        {citedBy.length ? (
-          <>
-            <dt>引用</dt>
-            <dd>{citedBy.map(i => i.title).join(' · ')}</dd>
-          </>
-        ) : null}
+      <dl className="peak__dates">
+        <div>
+          <dt>{t('pulse.prep.peakDate')}</dt>
+          <dd className="num">
+            {fmtDate(m.targetDate, locale)} · {t('pulse.prep.inDays', { days: m.daysToDate })}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('pulse.prep.cutoff')}</dt>
+          <dd className={`num ${closed ? 'sim-neg' : ''}`}>{fmtDate(m.targetCutoffDate, locale)}</dd>
+        </div>
       </dl>
     </div>
   );
 }
 
-function FactProvider({ facts, insights, children }: { facts: readonly BriefingFact[]; insights: readonly BriefingInsight[]; children: ReactNode }) {
-  const [active, setActive] = useState<{ id: string; anchor: HTMLElement } | null>(null);
-  const citedBy = useMemo(() => {
-    const map = new Map<string, BriefingInsight[]>();
-    for (const insight of insights) for (const id of insight.factIds) map.set(id, [...(map.get(id) ?? []), insight]);
-    return map;
-  }, [insights]);
-  const trace: FactTrace = useMemo(
-    () => ({
-      facts,
-      citedBy,
-      active: active?.id ?? null,
-      open: (id, anchor) => setActive(current => (current?.id === id && current.anchor === anchor ? null : { id, anchor })),
-    }),
-    [facts, citedBy, active],
-  );
-  const fact = active ? facts.find(f => f.factId === active.id) : undefined;
-  return (
-    <FactContext value={trace}>
-      {children}
-      {fact && active ? (
-        <FactPopover fact={fact} anchor={active.anchor} citedBy={citedBy.get(fact.factId) ?? []} onClose={() => setActive(null)} />
-      ) : null}
-    </FactContext>
-  );
-}
-
-// ---------- signals ----------
-
-// Scenario parameters (a 1,000-dollar basket, a 30-day window) carry no information on their own.
-const isParameter = (fact: BriefingFact) => fact.source === 'briefing_model';
-
-function Signals({ insights, facts }: { insights: readonly BriefingInsight[]; facts: readonly BriefingFact[] }) {
-  const byId = useMemo(() => new Map(facts.map(f => [f.factId, f])), [facts]);
-  return (
-    <ol className="signals">
-      {insights.map(insight => {
-        const signal = signalOf(insight.signalType);
-        const cited = insight.factIds.flatMap(id => byId.get(id) ?? []).filter(f => !isParameter(f));
-        const to = insightLink(insight);
-        const head = (
-          <>
-            <span className="signal__type">{signal.label}</span>
-            <span className="signal__title">{insight.title}</span>
-          </>
-        );
-        return (
-          <li key={insight.id} className={`signal signal--${signal.tone}`}>
-            {to ? (
-              <Link className="signal__head" to={to}>
-                {head}
-              </Link>
-            ) : (
-              <div className="signal__head">{head}</div>
-            )}
-            <dl className="signal__facts">
-              {cited.slice(0, 4).map(f => (
-                <div key={f.factId}>
-                  <dt>{f.label}</dt>
-                  <dd>
-                    <span className="fig">{factValue(f)}</span>
-                    <FactRef id={f.factId} />
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-// ---------- opportunity board ----------
-
-function Board({ board, factors, limit = 10 }: { board: readonly OpportunityBoardEntry[]; factors: readonly FactorDefinition[]; limit?: number }) {
-  const max = Math.max(...board.map(e => Math.abs(e.compositeScore)), 0.5);
-  return (
-    <ol className="board">
-      {board.slice(0, limit).map((e, i) => {
-        const { present, total } = coverage(e, factors);
-        return (
-          <li key={e.conceptKey} data-tier={e.confidenceTier ?? 'high'}>
-            <div className="board__row">
-              <span className="board__rank num">{i + 1}</span>
-              <span className="board__name">
-                {e.labelZh}
-                <span className="muted">{e.label}</span>
-              </span>
-              <DivBar value={e.compositeScore} max={max} />
-              <span className="board__score num">{fmtSigned(e.compositeScore)}</span>
-              <span className="board__cov num" title={e.confidenceTier === 'low' ? '低置信' : '高置信'}>
-                {present}/{total}
-              </span>
-            </div>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-// ---------- import wave ----------
-
-const WAVE_CLAMP = 100;
-
-function ImportWave({ series, labelOf }: { series: readonly ComexNcmSeries[]; labelOf: (s: ComexNcmSeries) => string }) {
-  const rows = series
-    .map(s => ({ s, last: s.points.at(-1) }))
-    .filter(r => r.last)
-    .sort((a, b) => (b.last!.momPct ?? -Infinity) - (a.last!.momPct ?? -Infinity));
-  const maxValue = Math.max(...rows.map(r => r.last!.valueUsdFob), 1);
-  return (
-    <div className="wave">
-      <div className="wave__row wave__row--head" aria-hidden="true">
-        <span>NCM</span>
-        <span>品类</span>
-        <span className="r">进口额 FOB</span>
-        <span className="wave__axis">
-          环比 <i>−100%</i>
-          <i>0</i>
-          <i>+100%</i>
-        </span>
-        <span className="wave__axis">
-          同比 <i>−100%</i>
-          <i>0</i>
-          <i>+100%</i>
-        </span>
-      </div>
-      <ol>
-        {rows.map(({ s, last }) => (
-          <li key={s.seriesKey} className="wave__row">
-            <span className="mono wave__code">{s.ncmCode}</span>
-            <span className="wave__name" title={s.label}>
-              {labelOf(s)}
-            </span>
-            <span className="wave__value">
-              <Bar value={last!.valueUsdFob} max={maxValue} tone="muted" />
-              <span className="num">{fmtCompact(last!.valueUsdFob)}</span>
-            </span>
-            <span className="wave__pct">
-              <DivBar value={last!.momPct} max={WAVE_CLAMP} />
-              <span className={`num ${(last!.momPct ?? 0) >= 0 ? 'up' : 'down'}`}>{fmtSignedPct(last!.momPct, 1)}</span>
-            </span>
-            <span className="wave__pct">
-              <DivBar value={last!.yoyPct} max={WAVE_CLAMP} />
-              <span className={`num ${(last!.yoyPct ?? 0) >= 0 ? 'up' : 'down'}`}>{fmtSignedPct(last!.yoyPct, 1)}</span>
-            </span>
-          </li>
-        ))}
-      </ol>
-    </div>
-  );
-}
-
-// ---------- retail calendar ----------
-
-const MONTHS = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
-const MONTH_START = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
-const ROW_H = 22;
-const LABEL_W = 74;
-// Factory, sea freight, customs and warehouse inbound end to end (the `sea_80d` prep preset).
-const SEA_PREP_LEAD_DAYS = 80;
-
-function RetailCalendar({ entries, today }: { entries: readonly BrazilRetailCalendarEntry[]; today: string }) {
+function CalendarChart({ timeline, today, locale, t }: { timeline: readonly CalendarMilestone[]; today: string; locale: Locale; t: Translate }) {
   const [ref, width] = useWidth<HTMLDivElement>(420);
-  const timeline = useMemo(() => calendarTimelineWithLeadDays(entries, today, SEA_PREP_LEAD_DAYS), [entries, today]);
-  const plotW = Math.max(120, width - LABEL_W - 44);
-  const x = (day: number) => LABEL_W + (Math.max(0, Math.min(365, day)) / 365) * plotW;
+  const labelW = locale === 'pt-BR' ? 112 : 84;
+  const plotW = Math.max(120, width - labelW - 44);
+  const x = (day: number) => labelW + (Math.max(0, Math.min(365, day)) / 365) * plotW;
   const height = 20 + timeline.length * ROW_H + 4;
   const now = dayOfYear(today);
-  const next = [...timeline]
-    .filter(m => m.phase !== 'past')
-    .sort((a, b) => a.daysToDate - b.daysToDate)[0];
   return (
     <div className="cal" ref={ref}>
-      {next ? <NextMilestone milestone={next} /> : null}
-      <svg width={width} height={height} role="img" aria-label="巴西零售节点与 80 天全链路备货窗口">
+      <svg width={width} height={height} role="img" aria-label={t('pulse.prep.chartAria')}>
         {MONTH_START.map((d, i) => (
           <g key={i}>
             <line x1={x(d)} x2={x(d)} y1={14} y2={height} className="grid-line" />
-            {plotW / 12 > 22 || i % 2 === 0 ? (
+            {plotW / 12 > 26 || i % 2 === 0 ? (
               <text x={x(d) + 2} y={10} className="axis-text">
-                {MONTHS[i]}
+                {monthLabel(i, locale)}
               </text>
             ) : null}
           </g>
         ))}
         {timeline.map((m, i) => {
           const cy = 20 + i * ROW_H + ROW_H / 2;
+          const label = milestoneLabel(m, locale);
           return (
             <g key={m.entry.key} className={`cal__row cal__row--${m.phase}`}>
               <text x={0} y={cy + 4} className="cal__label">
-                {m.label}
+                {label.length > 16 ? `${label.slice(0, 15)}…` : label}
               </text>
               <rect x={x(m.cutoffDay)} y={cy - 4} width={Math.max(2, x(m.day) - x(m.cutoffDay))} height={8} rx={2} className="cal__window" />
               <circle cx={x(m.day)} cy={cy} r={4.5} className="cal__dot" />
-              <text x={x(m.day) + 8} y={cy + 4} className="axis-text">
-                {m.targetDate.slice(5)}
-              </text>
             </g>
           );
         })}
@@ -326,137 +198,110 @@ function RetailCalendar({ entries, today }: { entries: readonly BrazilRetailCale
   );
 }
 
-function NextMilestone({ milestone: m }: { milestone: CalendarMilestone }) {
+const PHASE_KEY: Record<CalendarMilestone['phase'], I18nKey> = {
+  past: 'pulse.prep.phase.past',
+  prep_closed: 'pulse.prep.phase.closed',
+  prep_open: 'pulse.prep.phase.open',
+};
+
+function PrepCalendar({ entries, today, sellerMode }: { entries: readonly BrazilRetailCalendarEntry[]; today: string; sellerMode: SellerMode }) {
+  const { locale, t } = useI18n();
+  const [choice, setChoice] = useState<PresetKey | 'custom' | null>(null);
+  const [customDays, setCustomDays] = useState(45);
+  const active = choice ?? DEFAULT_PRESET[sellerMode];
+  const leadDays = active === 'custom' ? customDays : PREP_PRESETS[active].days;
+  const breakdown = active === 'custom' ? null : PREP_PRESETS[active].breakdown;
+
+  const timeline = useMemo(() => calendarTimelineWithLeadDays(entries, today, leadDays), [entries, today, leadDays]);
+  const upcoming = useMemo(() => [...timeline].filter(m => m.phase !== 'past').sort((a, b) => a.daysToDate - b.daysToDate), [timeline]);
+  const next = upcoming[0];
+  const list = useMemo(() => [...timeline].sort((a, b) => (a.phase === 'past' ? 1 : 0) - (b.phase === 'past' ? 1 : 0) || a.daysToDate - b.daysToDate), [timeline]);
+
   return (
-    <div className="cal__next">
-      <div>
-        <span className="tile__label">下一个节点 · {m.label}</span>
-        <span className="fig cal__days">{m.daysToDate} 天</span>
+    <section className="section pulse-prep" aria-labelledby="pulse-prep-title">
+      <header className="pulse-section__head">
+        <h2 id="pulse-prep-title">{t('pulse.prep.title')}</h2>
+        <span className="muted small">{t('pulse.prep.today', { date: fmtDate(today, locale) })}</span>
+      </header>
+      <div className="prep-controls">
+        <div className="sim-pills" role="radiogroup" aria-label={t('pulse.prep.presets')}>
+          {PRESET_ORDER.map(key => (
+            <button key={key} type="button" role="radio" aria-checked={active === key} onClick={() => setChoice(key)}>
+              {t(PREP_PRESETS[key].label)}
+            </button>
+          ))}
+          <button type="button" role="radio" aria-checked={active === 'custom'} onClick={() => setChoice('custom')}>
+            {t('pulse.prep.custom')}
+          </button>
+        </div>
+        {active === 'custom' ? (
+          <span className="sim-field__input prep-controls__days">
+            <label className="visually-hidden" htmlFor="prep-days">
+              {t('pulse.prep.custom')}
+            </label>
+            <input
+              id="prep-days"
+              type="number"
+              inputMode="numeric"
+              min={MIN_LEAD}
+              max={MAX_LEAD}
+              step={1}
+              value={customDays}
+              onChange={event => {
+                const next = Math.round(Number(event.target.value));
+                setCustomDays(Number.isFinite(next) ? Math.max(MIN_LEAD, Math.min(MAX_LEAD, next)) : MIN_LEAD);
+              }}
+            />
+            <span className="sim-field__unit">{t('pulse.prep.daysUnit')}</span>
+          </span>
+        ) : null}
+        {breakdown ? <span className="chip">{t(breakdown)}</span> : null}
       </div>
-      <div>
-        <span className="tile__label">海运备货截止 {m.targetCutoffDate.slice(5)}</span>
-        <span className={`fig cal__days ${m.daysToCutoff < 0 ? 'down' : ''}`}>
-          {m.daysToCutoff < 0 ? `已过 ${-m.daysToCutoff} 天` : `剩 ${m.daysToCutoff} 天`}
-        </span>
+
+      {next ? <NextPeak milestone={next} leadDays={leadDays} t={t} locale={locale} /> : null}
+
+      <div className="grid">
+        <Panel className="span-7" title={t('pulse.prep.chart')} meta={t('pulse.prep.chartMeta', { days: leadDays })}>
+          <CalendarChart timeline={timeline} today={today} locale={locale} t={t} />
+        </Panel>
+        <Panel className="span-5" title={t('pulse.prep.list')}>
+          <ol className="prep-list">
+            {list.map(m => (
+              <li key={m.entry.key} data-phase={m.phase}>
+                <span className="prep-list__name">{milestoneLabel(m, locale)}</span>
+                <span className="prep-list__date num">{fmtShortDate(m.targetDate, locale)}</span>
+                <span className="prep-list__cutoff num">
+                  {t('pulse.prep.cutoffShort')} {fmtShortDate(m.targetCutoffDate, locale)}
+                </span>
+                <span className={`prep-list__phase prep-list__phase--${m.phase}`}>
+                  {m.phase === 'prep_open' ? t('pulse.prep.left', { days: m.daysToCutoff }) : t(PHASE_KEY[m.phase])}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </Panel>
       </div>
-    </div>
+    </section>
   );
 }
 
 // ---------- latest edition ----------
 
+function saoPauloToday(): string {
+  return fmtSaoPaulo(Date.now()).slice(0, 10);
+}
+
 function LatestEdition({ notice }: { notice?: ReactNode }) {
-  const [briefing, macro, factors, manifest, geo, reference] = useSnapshots(
-    'briefing',
-    'macro',
-    'factors',
-    'manifest',
-    'geoStates',
-    'reference',
-  );
-  const { t } = useI18n();
-  const m = macro.latest;
-  const weighted = useMemo(() => weightedFactors(factors.factorDefinitions, factors.opportunityBoard), [factors]);
-  const labelZh = useMemo(() => new Map(factors.opportunityBoard.map(e => [e.conceptKey, e.labelZh])), [factors]);
-  const chinaYoy = macro.series.chinaImportTotal.at(-1)?.yoyPct ?? null;
-
-  const topStates = [...geo.states].sort((a, b) => a.incomeRank - b.incomeRank).slice(0, 10);
-  const maxIncome = Math.max(...topStates.map(s => s.avgIncomeBrl ?? 0), 1);
-  const editionNo = manifest.editions.length - manifest.editions.findIndex(e => e.date === briefing.editionDate);
-
+  const [macro, reference] = useSnapshots('macro', 'reference');
+  const { sellerMode, t } = useI18n();
+  const today = useMemo(saoPauloToday, []);
   return (
-    <FactProvider facts={briefing.facts} insights={briefing.insights}>
-      <div className="wrap page pulse">
-        {notice}
-        <PageHead title={t('nav.pulse')}>
-          <span className="num">{fmtDate(briefing.editionDate)}</span>
-          {editionNo <= manifest.editions.length ? <span>第 {editionNo} 期</span> : null}
-          <span className="chip">
-            <StatusIcon status={briefing.factGatePassed ? 'ok' : 'error'} />
-            <span className="num">{briefing.facts.length}</span> 条事实{briefing.factGatePassed ? '已核' : '未过闸'}
-          </span>
-        </PageHead>
-
-        <div className="tiles tiles--6">
-          <Tile
-            label="USD/BRL"
-            value={fmtNumber(m.usdBrl, 4)}
-            sub={<Delta value={m.usdBrlDeltaPct} good="none" />}
-            foot={<>PTAX {m.usdBrlDate}</>}
-          />
-          <Tile label="CNY/BRL" value={fmtNumber(m.cnyBrlEstimate, 4)} sub={<span className="muted">¥10,000 = R$ {fmtNumber((m.cnyBrlEstimate ?? 0) * 10000)}</span>} />
-          <Tile label="USD/BRL 30 日振幅" value={fmtPct(m.usdBrl30dVolatilityPct)} />
-          <Tile label="Selic" value={fmtPct(m.selicPct)} sub={<Spark values={macro.series.selic.map(p => p.value)} width={96} height={20} />} />
-          <Tile
-            label="IPCA 月度"
-            value={fmtPct(m.ipcaMonthlyPct)}
-            sub={<Spark values={macro.series.ipcaMonthly.map(p => p.value)} width={96} height={20} kind="bars" />}
-            foot={m.ipcaDate?.slice(0, 7)}
-          />
-          <Tile
-            label={`中国→巴西进口 ${m.chinaImportPeriod ?? ''}`}
-            value={`US$ ${fmtCompact(m.chinaImportTotalUsd)}`}
-            sub={
-              <>
-                环比 <Delta value={m.chinaImportMomPct} good="none" /> 同比 <Delta value={chinaYoy} good="none" />
-              </>
-            }
-          />
-        </div>
-
-        <section className="section">
-          <Signals insights={briefing.insights} facts={briefing.facts} />
-        </section>
-
-        <div className="grid section">
-          <Panel className="span-7" title="USD/BRL" meta={<>BCB PTAX · {macro.series.usdBrl.length} 个交易日</>}>
-            <LineChart
-              label="USD/BRL PTAX"
-              points={macro.series.usdBrl.map(p => ({ label: p.period.slice(5), value: p.value }))}
-              format={v => fmtNumber(v, 4)}
-              height={300}
-            />
-          </Panel>
-          <Panel className="span-5" title="综合机会分" meta={<>共 {factors.opportunityBoard.length} 个</>}>
-            <Board board={factors.opportunityBoard} factors={weighted} />
-          </Panel>
-        </div>
-
-        <Panel
-          className="section"
-          id="imports"
-          title="中国→巴西进口 · NCM"
-          meta={
-            <>
-              Comex Stat · {m.chinaImportPeriod} · US$ FOB · {macro.series.ncmImports.length} 个 NCM
-            </>
-          }
-        >
-          <ImportWave series={macro.series.ncmImports} labelOf={s => (s.conceptKey ? labelZh.get(s.conceptKey) : undefined) ?? s.label} />
-        </Panel>
-
-        <div className="grid section">
-          <Panel className="span-5" title="人均月收入" meta={<Link to="/geo">全国 R$ {fmtNumber(geo.brazilTotals.avgIncomeBrl)} →</Link>}>
-            <ol className="hbars">
-              {topStates.map(s => (
-                <li key={s.stateCode}>
-                  <Link to={`/geo?uf=${s.stateCode}`}>
-                    <span className="mono">{s.stateCode}</span>
-                    <span className="hbars__name">{s.stateName}</span>
-                    <Bar value={s.avgIncomeBrl} max={maxIncome} tone="accent" />
-                    <span className="num">R$ {fmtNumber(s.avgIncomeBrl)}</span>
-                  </Link>
-                </li>
-              ))}
-            </ol>
-          </Panel>
-          <Panel className="span-7" title="零售节点" meta="80 天全链路备货">
-            <RetailCalendar entries={reference.retailCalendar} today={briefing.editionDate} />
-          </Panel>
-        </div>
-
-      </div>
-    </FactProvider>
+    <div className="wrap page pulse">
+      {notice}
+      <PageHead title={t('nav.pulse')} />
+      <FxRisk latest={macro.latest} usdSeries={macro.series.usdBrl} selic={macro.series.selic} ipca={macro.series.ipcaMonthly} sellerMode={sellerMode} />
+      <PrepCalendar entries={reference.retailCalendar} today={today} sellerMode={sellerMode} />
+    </div>
   );
 }
 
@@ -464,42 +309,24 @@ function LatestEdition({ notice }: { notice?: ReactNode }) {
 
 function ArchivedEdition({ date }: { date: string }) {
   const edition = useEdition(date);
-  const factors = useSnapshot('factors');
-  const weighted = useMemo(() => weightedFactors(factors.factorDefinitions, factors.opportunityBoard), [factors]);
-  const { t } = useI18n();
+  const { locale, sellerMode, t } = useI18n();
   const m = edition.macroLatest;
+  const crossborder = sellerMode === 'cn_crossborder';
   return (
     <div className="wrap page pulse">
       <div className="archive-banner" role="status">
         <span>
-          归档 <b className="mono">{edition.editionDate}</b>
+          {t('pulse.archive.label')} <b className="mono">{fmtDate(edition.editionDate, locale)}</b>
         </span>
-        <Link to="/pulse">最新一期 →</Link>
+        <Link to="/pulse">{t('pulse.archive.latest')}</Link>
       </div>
-      <PageHead title={t('nav.pulse')}>
-        <span className="num">{fmtDate(edition.editionDate)}</span>
-      </PageHead>
-      <div className="tiles tiles--5">
-        <Tile label="USD/BRL" value={fmtNumber(m.usdBrl, 4)} sub={<Delta value={m.usdBrlDeltaPct} good="none" />} />
-        <Tile label="CNY/BRL" value={fmtNumber(m.cnyBrlEstimate, 4)} />
-        <Tile label="Selic" value={fmtPct(m.selicPct)} />
-        <Tile label="IPCA 月度" value={fmtPct(m.ipcaMonthlyPct)} />
-        <Tile label="中国→巴西进口" value={`US$ ${fmtCompact(m.chinaImportTotalUsd)}`} sub={<Delta value={m.chinaImportMomPct} good="none" />} />
-      </div>
-      <div className="grid section">
-        <Panel className="span-7" title="当期判断">
-          <ol className="archive-insights">
-            {edition.briefing.topInsights.map(i => (
-              <li key={i.id}>
-                <span className="signal__type">{signalOf(i.signalType).label}</span>
-                <span>{i.title}</span>
-              </li>
-            ))}
-          </ol>
-        </Panel>
-        <Panel className="span-5" title="当期综合机会分">
-          <Board board={edition.topOpportunities} factors={weighted} />
-        </Panel>
+      <PageHead title={t('nav.pulse')} />
+      <div className={`tiles ${crossborder ? 'tiles--5' : 'tiles--4'}`}>
+        <Tile label="USD/BRL" value={fmtNumber(m.usdBrl, 4, locale)} sub={<Delta value={m.usdBrlDeltaPct} good="none" />} />
+        {crossborder ? <Tile label="CNY/BRL" value={fmtNumber(m.cnyBrlEstimate, 4, locale)} /> : null}
+        <Tile label={t('pulse.fx.vol')} value={fmtPct(m.usdBrl30dVolatilityPct, 2, locale)} />
+        <Tile label="Selic" value={fmtPct(m.selicPct, 2, locale)} />
+        <Tile label="IPCA" value={fmtPct(m.ipcaMonthlyPct, 2, locale)} />
       </div>
     </div>
   );
@@ -508,6 +335,7 @@ function ArchivedEdition({ date }: { date: string }) {
 export default function Pulse() {
   const { params } = useLocation();
   const manifest = useSnapshot('manifest');
+  const { t } = useI18n();
   const requested = params.get('ed');
   if (!requested || requested === manifest.editionDate) return <LatestEdition />;
   // Only dates the manifest lists are fetched; a mistyped or expired link gets a plain answer, not a 404.
@@ -516,10 +344,8 @@ export default function Pulse() {
       <LatestEdition
         notice={
           <div className="archive-banner" role="status">
-            <span>
-              没有 <b className="mono">{requested}</b> 这一期
-            </span>
-            <Link to="/pulse">最新一期 →</Link>
+            <span>{t('pulse.archive.missing', { date: requested })}</span>
+            <Link to="/pulse">{t('pulse.archive.latest')}</Link>
           </div>
         }
       />

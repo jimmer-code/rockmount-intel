@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, type ComponentType, type LazyExoticComponent } from 'react';
 import { DataBoundary, DataRoot } from './app/data.tsx';
 import { resolveLegacyRedirect } from './app/redirects.ts';
+import { SimulatorStateProvider } from './app/simulatorState.tsx';
 import { Link, navigate, useLocation, type RouteKey } from './app/router.tsx';
 import { StaticPublicProvider } from './data/provider.ts';
 import { I18nProvider, useI18n } from './i18n/index.tsx';
@@ -64,7 +65,9 @@ export function App() {
     <I18nProvider>
       <DataRoot provider={provider}>
         <SvgDefs />
-        <Routes />
+        <SimulatorStateProvider>
+          <Routes />
+        </SimulatorStateProvider>
       </DataRoot>
     </I18nProvider>
   );

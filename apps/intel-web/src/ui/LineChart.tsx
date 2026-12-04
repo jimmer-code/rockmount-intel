@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent } from 'react';
+import { useI18n } from '../i18n/index.tsx';
 import { useWidth } from './primitives.tsx';
 
 export interface LinePoint {
@@ -21,6 +22,7 @@ export function LineChart({
   height?: number;
   label: string;
 }) {
+  const { t } = useI18n();
   const [ref, width] = useWidth<HTMLDivElement>();
   const [active, setActive] = useState<number | null>(null);
   if (points.length < 2) return null;
@@ -60,7 +62,13 @@ export function LineChart({
         width={width}
         height={height}
         role="img"
-        aria-label={`${label}：${points[0]!.label} ${format(points[0]!.value)} 至 ${points[last]!.label} ${format(points[last]!.value)}，最高 ${format(hi)}，最低 ${format(lo)}`}
+        aria-label={t('chart.aria', {
+          label,
+          from: `${points[0]!.label} ${format(points[0]!.value)}`,
+          to: `${points[last]!.label} ${format(points[last]!.value)}`,
+          high: format(hi),
+          low: format(lo),
+        })}
         tabIndex={0}
         onKeyDown={onKey}
         onBlur={() => setActive(null)}
@@ -86,7 +94,7 @@ export function LineChart({
           <g className="line-chart__extreme">
             <circle cx={x(hiIdx)} cy={y(hi)} r="3" />
             <text x={x(hiIdx)} y={y(hi) - 8} textAnchor="middle">
-              高 {format(hi)}
+              {t('chart.high')} {format(hi)}
             </text>
           </g>
         ) : null}
@@ -94,7 +102,7 @@ export function LineChart({
           <g className="line-chart__extreme">
             <circle cx={x(loIdx)} cy={y(lo)} r="3" />
             <text x={x(loIdx)} y={y(lo) + 16} textAnchor="middle">
-              低 {format(lo)}
+              {t('chart.low')} {format(lo)}
             </text>
           </g>
         ) : null}

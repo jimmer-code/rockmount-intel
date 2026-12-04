@@ -1,4 +1,4 @@
-import { Suspense, useMemo, useState, type ReactNode } from 'react';
+import { Suspense, useMemo, type ReactNode } from 'react';
 import { DataBoundary, useOverlay, useSnapshots } from '../app/data.tsx';
 import { setParam, useLocation } from '../app/router.tsx';
 import type { BrazilUfCode, CategoryPriceBand } from '../data/contract.ts';
@@ -21,14 +21,14 @@ import {
 import { useI18n, type I18nKey, type Locale, type Translate } from '../i18n/index.tsx';
 import { Bar } from '../ui/primitives.tsx';
 import { TermTip } from '../ui/TermTip.tsx';
+import { useSimulatorState } from '../app/simulatorState.tsx';
 import {
   buildOrderInput,
+  CHANNEL_NAME,
   channelFeeOptions,
-  initialState,
   PRESETS,
   resolveCnyBrl,
   resolveFx,
-  switchMode,
   TAX_KINDS,
   type PresetId,
   type SimState,
@@ -36,13 +36,6 @@ import {
 } from './simulator/model.ts';
 
 type Patch = (patch: Partial<SimState>) => void;
-
-const CHANNEL_NAME: Record<SalesChannel, string> = {
-  shopee_br: 'Shopee',
-  tiktok_shop_br: 'TikTok Shop',
-  mercadolivre: 'Mercado Livre',
-  amazon_br: 'Amazon',
-};
 
 const PRESET_LABEL: Record<PresetId, I18nKey> = {
   cn_shopee_49: 'preset.cn_shopee_49',
@@ -760,10 +753,7 @@ export default function Simulator() {
   const fx = resolveFx(latest);
   const cnyBrl = resolveCnyBrl(fx);
 
-  const [stored, setStored] = useState<SimState>(() => initialState(sellerMode));
-  const state = switchMode(stored, sellerMode, cnyBrl);
-  if (state !== stored) setStored(state);
-  const set: Patch = patch => setStored(prev => ({ ...prev, ...patch, preset: null }));
+  const { state, set, replace } = useSimulatorState(cnyBrl);
 
   const input = buildOrderInput(state, fx, latest.usdBrl);
   const result = input ? computeOrderEconomics(state.channel, input) : null;
@@ -789,7 +779,7 @@ export default function Simulator() {
 
       <div className="sim-presets" role="group" aria-label={t('sim.presets')}>
         {PRESETS[sellerMode].map(p => (
-          <button key={p.preset} type="button" aria-pressed={state.preset === p.preset} onClick={() => setStored(p)}>
+          <button key={p.preset} type="button" aria-pressed={state.preset === p.preset} onClick={() => replace(p)}>
             {t(PRESET_LABEL[p.preset!])}
           </button>
         ))}
