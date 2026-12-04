@@ -1,23 +1,27 @@
-// A history router sized for five static pages. Page state that should survive a reload
+// A history router sized for a few static pages. Page state that should survive a reload
 // or a shared link (selected concept, state, CEP, edition) lives in the query string.
 import { useSyncExternalStore, type AnchorHTMLAttributes, type MouseEvent } from 'react';
+import type { I18nKey } from '../i18n/zh-CN.ts';
 
-export type RouteKey = 'pulse' | 'radar' | 'geo' | 'simulator' | 'pipeline';
+export type RouteKey = 'simulator' | 'geo' | 'pulse' | 'health';
 
 export interface RouteDef {
   key: RouteKey;
   path: string;
-  label: string;
-  title: string;
+  label: I18nKey;
 }
 
 export const ROUTES: readonly RouteDef[] = [
-  { key: 'pulse', path: '/', label: '今日脉搏', title: '今日脉搏' },
-  { key: 'radar', path: '/radar', label: '机会雷达', title: '机会雷达' },
-  { key: 'geo', path: '/geo', label: '消费力地图', title: '消费力地图' },
-  { key: 'simulator', path: '/simulator', label: '定价沙盘', title: '定价沙盘' },
-  { key: 'pipeline', path: '/pipeline', label: '数据心跳', title: '数据心跳' },
+  { key: 'simulator', path: '/', label: 'nav.simulator' },
+  { key: 'geo', path: '/geo', label: 'nav.geo' },
+  { key: 'pulse', path: '/pulse', label: 'nav.pulse' },
+  { key: 'health', path: '/internal/health', label: 'nav.health' },
 ];
+
+// The masthead's entries; the internal health page stays reachable only by its URL.
+export const NAV_ROUTES: readonly RouteDef[] = ROUTES.filter(r => r.key !== 'health');
+
+export { LEGACY_REDIRECTS, resolveLegacyRedirect } from './redirects.ts';
 
 const NAV_EVENT = 'rockmount:navigate';
 

@@ -12,43 +12,30 @@ import type {
 import { factValue, sourceLabel } from '../domain/facts.ts';
 import { fmtCompact, fmtDate, fmtNumber, fmtPct, fmtSigned, fmtSignedPct } from '../domain/format.ts';
 import { coverage, weightedFactors } from '../domain/opportunity.ts';
-import { calendarTimeline, dayOfYear, type CalendarMilestone } from '../domain/reference.ts';
+import { calendarTimelineWithLeadDays, dayOfYear, type CalendarMilestone } from '../domain/reference.ts';
+import { useI18n } from '../i18n/index.tsx';
 import { LineChart } from '../ui/LineChart.tsx';
 import { Bar, CloseButton, Delta, DivBar, PageHead, Panel, Spark, StatusIcon, Tile, useWidth } from '../ui/primitives.tsx';
 
 // ---------- signal types & fact categories ----------
 
-const SIGNAL: Record<string, { label: string; tone: 'accent' | 'ink' | 'signal' | 'gold'; to: string }> = {
-  opportunity: { label: '机会', tone: 'accent', to: '/radar' },
-  demand: { label: '需求', tone: 'accent', to: '/radar' },
-  creator: { label: '达人', tone: 'accent', to: '/radar#channels' },
-  supply: { label: '供给', tone: 'ink', to: '/#imports' },
-  macro: { label: '汇率', tone: 'ink', to: '/simulator' },
+const SIGNAL: Record<string, { label: string; tone: 'accent' | 'ink' | 'signal' | 'gold'; to: string | null }> = {
+  opportunity: { label: '机会', tone: 'accent', to: null },
+  demand: { label: '需求', tone: 'accent', to: null },
+  creator: { label: '达人', tone: 'accent', to: null },
+  supply: { label: '供给', tone: 'ink', to: '/pulse#imports' },
+  macro: { label: '汇率', tone: 'ink', to: '/' },
   geo: { label: '地域', tone: 'gold', to: '/geo' },
-  risk: { label: '风险', tone: 'signal', to: '/pipeline' },
-  health: { label: '管线', tone: 'signal', to: '/pipeline' },
+  risk: { label: '风险', tone: 'signal', to: null },
+  health: { label: '管线', tone: 'signal', to: null },
 };
 
-const signalOf = (type: string) => SIGNAL[type] ?? { label: type, tone: 'ink' as const, to: '/' };
+const signalOf = (type: string) => SIGNAL[type] ?? { label: type, tone: 'ink' as const, to: null };
 
-function insightLink(insight: BriefingInsight): string {
-  if (insight.relatedConceptKey) return `/radar?c=${encodeURIComponent(insight.relatedConceptKey)}`;
+function insightLink(insight: BriefingInsight): string | null {
   if (insight.relatedStateCode) return `/geo?uf=${encodeURIComponent(insight.relatedStateCode)}`;
   return signalOf(insight.signalType).to;
 }
-
-const CATEGORY_LABELS: Record<string, string> = {
-  macro_fx: '汇率',
-  macro_rates: '利率与通胀',
-  macro_import: '进口',
-  opportunity: '机会因子',
-  supply_wave: '供给波',
-  price_gap: '价格带',
-  creator: '达人',
-  geo: '地理',
-  catalog: '样本',
-  health: '管线',
-};
 
 // ---------- fact tracing ----------
 
@@ -126,9 +113,6 @@ function FactPopover({ fact, anchor, citedBy, onClose }: { fact: BriefingFact; a
           </>
         ) : null}
       </dl>
-      <a className="fact-pop__jump" href={`#fact-${fact.factId}`} onClick={onClose}>
-        证据台账 ↓
-      </a>
     </div>
   );
 }
@@ -172,12 +156,22 @@ function Signals({ insights, facts }: { insights: readonly BriefingInsight[]; fa
       {insights.map(insight => {
         const signal = signalOf(insight.signalType);
         const cited = insight.factIds.flatMap(id => byId.get(id) ?? []).filter(f => !isParameter(f));
+        const to = insightLink(insight);
+        const head = (
+          <>
+            <span className="signal__type">{signal.label}</span>
+            <span className="signal__title">{insight.title}</span>
+          </>
+        );
         return (
           <li key={insight.id} className={`signal signal--${signal.tone}`}>
-            <Link className="signal__head" to={insightLink(insight)}>
-              <span className="signal__type">{signal.label}</span>
-              <span className="signal__title">{insight.title}</span>
-            </Link>
+            {to ? (
+              <Link className="signal__head" to={to}>
+                {head}
+              </Link>
+            ) : (
+              <div className="signal__head">{head}</div>
+            )}
             <dl className="signal__facts">
               {cited.slice(0, 4).map(f => (
                 <div key={f.factId}>
@@ -206,7 +200,7 @@ function Board({ board, factors, limit = 10 }: { board: readonly OpportunityBoar
         const { present, total } = coverage(e, factors);
         return (
           <li key={e.conceptKey} data-tier={e.confidenceTier ?? 'high'}>
-            <Link to={`/radar?c=${encodeURIComponent(e.conceptKey)}`}>
+            <div className="board__row">
               <span className="board__rank num">{i + 1}</span>
               <span className="board__name">
                 {e.labelZh}
@@ -217,7 +211,7 @@ function Board({ board, factors, limit = 10 }: { board: readonly OpportunityBoar
               <span className="board__cov num" title={e.confidenceTier === 'low' ? '低置信' : '高置信'}>
                 {present}/{total}
               </span>
-            </Link>
+            </div>
           </li>
         );
       })}
@@ -257,7 +251,7 @@ function ImportWave({ series, labelOf }: { series: readonly ComexNcmSeries[]; la
           <li key={s.seriesKey} className="wave__row">
             <span className="mono wave__code">{s.ncmCode}</span>
             <span className="wave__name" title={s.label}>
-              {s.conceptKey ? <Link to={`/radar?c=${encodeURIComponent(s.conceptKey)}`}>{labelOf(s)}</Link> : labelOf(s)}
+              {labelOf(s)}
             </span>
             <span className="wave__value">
               <Bar value={last!.valueUsdFob} max={maxValue} tone="muted" />
@@ -284,10 +278,12 @@ const MONTHS = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', 
 const MONTH_START = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
 const ROW_H = 22;
 const LABEL_W = 74;
+// Factory, sea freight, customs and warehouse inbound end to end (the `sea_80d` prep preset).
+const SEA_PREP_LEAD_DAYS = 80;
 
 function RetailCalendar({ entries, today }: { entries: readonly BrazilRetailCalendarEntry[]; today: string }) {
   const [ref, width] = useWidth<HTMLDivElement>(420);
-  const timeline = useMemo(() => calendarTimeline(entries, today), [entries, today]);
+  const timeline = useMemo(() => calendarTimelineWithLeadDays(entries, today, SEA_PREP_LEAD_DAYS), [entries, today]);
   const plotW = Math.max(120, width - LABEL_W - 44);
   const x = (day: number) => LABEL_W + (Math.max(0, Math.min(365, day)) / 365) * plotW;
   const height = 20 + timeline.length * ROW_H + 4;
@@ -298,7 +294,7 @@ function RetailCalendar({ entries, today }: { entries: readonly BrazilRetailCale
   return (
     <div className="cal" ref={ref}>
       {next ? <NextMilestone milestone={next} /> : null}
-      <svg width={width} height={height} role="img" aria-label="巴西零售节点与 50 天海运备货窗口">
+      <svg width={width} height={height} role="img" aria-label="巴西零售节点与 80 天全链路备货窗口">
         {MONTH_START.map((d, i) => (
           <g key={i}>
             <line x1={x(d)} x2={x(d)} y1={14} y2={height} className="grid-line" />
@@ -350,45 +346,35 @@ function NextMilestone({ milestone: m }: { milestone: CalendarMilestone }) {
 // ---------- latest edition ----------
 
 function LatestEdition({ notice }: { notice?: ReactNode }) {
-  const [briefing, macro, factors, manifest, geo, health, reference] = useSnapshots(
+  const [briefing, macro, factors, manifest, geo, reference] = useSnapshots(
     'briefing',
     'macro',
     'factors',
     'manifest',
     'geoStates',
-    'health',
     'reference',
   );
+  const { t } = useI18n();
   const m = macro.latest;
   const weighted = useMemo(() => weightedFactors(factors.factorDefinitions, factors.opportunityBoard), [factors]);
-  const byCategory = useMemo(() => {
-    const groups = new Map<string, BriefingFact[]>();
-    for (const f of briefing.facts) groups.set(f.category, [...(groups.get(f.category) ?? []), f]);
-    return [...groups.entries()];
-  }, [briefing.facts]);
   const labelZh = useMemo(() => new Map(factors.opportunityBoard.map(e => [e.conceptKey, e.labelZh])), [factors]);
   const chinaYoy = macro.series.chinaImportTotal.at(-1)?.yoyPct ?? null;
 
   const topStates = [...geo.states].sort((a, b) => a.incomeRank - b.incomeRank).slice(0, 10);
   const maxIncome = Math.max(...topStates.map(s => s.avgIncomeBrl ?? 0), 1);
   const editionNo = manifest.editions.length - manifest.editions.findIndex(e => e.date === briefing.editionDate);
-  const attention = health.connectors.length - health.statusCounts.ok;
 
   return (
     <FactProvider facts={briefing.facts} insights={briefing.insights}>
       <div className="wrap page pulse">
         {notice}
-        <PageHead title="今日脉搏">
+        <PageHead title={t('nav.pulse')}>
           <span className="num">{fmtDate(briefing.editionDate)}</span>
           {editionNo <= manifest.editions.length ? <span>第 {editionNo} 期</span> : null}
           <span className="chip">
             <StatusIcon status={briefing.factGatePassed ? 'ok' : 'error'} />
             <span className="num">{briefing.facts.length}</span> 条事实{briefing.factGatePassed ? '已核' : '未过闸'}
           </span>
-          <Link className="chip" to="/pipeline">
-            <StatusIcon status={attention > 0 ? 'partial' : 'ok'} />
-            来源 <span className="num">{health.statusCounts.ok}/{health.connectors.length}</span>
-          </Link>
         </PageHead>
 
         <div className="tiles tiles--6">
@@ -431,7 +417,7 @@ function LatestEdition({ notice }: { notice?: ReactNode }) {
               height={300}
             />
           </Panel>
-          <Panel className="span-5" title="综合机会分" meta={<Link to="/radar">全部 {factors.opportunityBoard.length} 个 →</Link>}>
+          <Panel className="span-5" title="综合机会分" meta={<>共 {factors.opportunityBoard.length} 个</>}>
             <Board board={factors.opportunityBoard} factors={weighted} />
           </Panel>
         </div>
@@ -464,45 +450,11 @@ function LatestEdition({ notice }: { notice?: ReactNode }) {
               ))}
             </ol>
           </Panel>
-          <Panel className="span-7" title="零售节点" meta="海运备货提前 50 天">
+          <Panel className="span-7" title="零售节点" meta="80 天全链路备货">
             <RetailCalendar entries={reference.retailCalendar} today={briefing.editionDate} />
           </Panel>
         </div>
 
-        <Panel className="section ledger" id="ledger" title="证据台账" meta={<>{briefing.facts.length} 条</>}>
-          <table className="data-table ledger-table">
-            <thead>
-              <tr>
-                <th className="ledger-table__id">编号</th>
-                <th>指标</th>
-                <th className="r">值</th>
-                <th className="r ledger-table__wide">原始值</th>
-                <th className="ledger-table__wide">来源</th>
-                <th className="ledger-table__wide">期间</th>
-              </tr>
-            </thead>
-            {byCategory.map(([category, facts]) => (
-              <tbody key={category}>
-                <tr className="group-row">
-                  <th colSpan={3}>{CATEGORY_LABELS[category] ?? category}</th>
-                  <td colSpan={3} className="ledger-table__wide" />
-                </tr>
-                {facts.map(f => (
-                  <tr key={f.factId} id={`fact-${f.factId}`}>
-                    <td className="ledger-table__id">
-                      <FactRef id={f.factId} />
-                    </td>
-                    <td className="ledger-table__label">{f.label}</td>
-                    <td className="r num ledger-table__value">{factValue(f)}</td>
-                    <td className="r mono muted ledger-table__wide">{Number.isInteger(f.value) ? f.value : f.value.toFixed(4)}</td>
-                    <td className="ledger-table__wide">{sourceLabel(f.source)}</td>
-                    <td className="mono ledger-table__wide">{f.period}</td>
-                  </tr>
-                ))}
-              </tbody>
-            ))}
-          </table>
-        </Panel>
       </div>
     </FactProvider>
   );
@@ -514,6 +466,7 @@ function ArchivedEdition({ date }: { date: string }) {
   const edition = useEdition(date);
   const factors = useSnapshot('factors');
   const weighted = useMemo(() => weightedFactors(factors.factorDefinitions, factors.opportunityBoard), [factors]);
+  const { t } = useI18n();
   const m = edition.macroLatest;
   return (
     <div className="wrap page pulse">
@@ -521,18 +474,17 @@ function ArchivedEdition({ date }: { date: string }) {
         <span>
           归档 <b className="mono">{edition.editionDate}</b>
         </span>
-        <Link to="/">最新一期 →</Link>
+        <Link to="/pulse">最新一期 →</Link>
       </div>
-      <PageHead title="今日脉搏">
+      <PageHead title={t('nav.pulse')}>
         <span className="num">{fmtDate(edition.editionDate)}</span>
       </PageHead>
-      <div className="tiles tiles--6">
+      <div className="tiles tiles--5">
         <Tile label="USD/BRL" value={fmtNumber(m.usdBrl, 4)} sub={<Delta value={m.usdBrlDeltaPct} good="none" />} />
         <Tile label="CNY/BRL" value={fmtNumber(m.cnyBrlEstimate, 4)} />
         <Tile label="Selic" value={fmtPct(m.selicPct)} />
         <Tile label="IPCA 月度" value={fmtPct(m.ipcaMonthlyPct)} />
         <Tile label="中国→巴西进口" value={`US$ ${fmtCompact(m.chinaImportTotalUsd)}`} sub={<Delta value={m.chinaImportMomPct} good="none" />} />
-        <Tile label="来源正常" value={`${edition.healthSummary.okCount}/${edition.healthSummary.connectorCount}`} />
       </div>
       <div className="grid section">
         <Panel className="span-7" title="当期判断">
@@ -567,7 +519,7 @@ export default function Pulse() {
             <span>
               没有 <b className="mono">{requested}</b> 这一期
             </span>
-            <Link to="/">最新一期 →</Link>
+            <Link to="/pulse">最新一期 →</Link>
           </div>
         }
       />

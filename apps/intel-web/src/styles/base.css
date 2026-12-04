@@ -247,33 +247,39 @@ table {
   box-shadow: 0 0 0 3px var(--accent-wash);
 }
 
-.edition-select {
-  position: relative;
-}
-
-.edition-select select {
-  appearance: none;
+.locale-switch {
+  display: inline-flex;
   height: 30px;
-  padding: 0 28px 0 12px;
+  padding: 2px;
   border: 1px solid var(--rule);
   border-radius: 999px;
   background: var(--surface);
-  font-family: var(--font-mono);
-  font-size: 12px;
 }
 
-.edition-select::after {
-  content: "";
-  position: absolute;
-  right: 12px;
-  top: 12px;
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid var(--ink-3);
-  border-bottom: 1.5px solid var(--ink-3);
-  transform: rotate(45deg);
-  pointer-events: none;
+.locale-switch button {
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+  color: var(--ink-3);
+  font-size: 12.5px;
+  white-space: nowrap;
 }
+
+.locale-switch button:hover {
+  color: var(--ink);
+}
+
+.locale-switch button[aria-checked="true"] {
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+}
+
+.locale-switch__short {
+  display: none;
+}
+
 
 /* ---------- Ticker ---------- */
 
@@ -311,7 +317,6 @@ table {
 
 .tick:last-child {
   border-right: 0;
-  margin-left: auto;
   margin-right: 0;
   padding-right: 0;
 }
@@ -464,10 +469,13 @@ main {
   margin-right: auto;
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1280px) {
   .brand__desk {
     display: none;
   }
+}
+
+@media (max-width: 1080px) {
   .span-3,
   .span-4,
   .span-5,
@@ -477,7 +485,7 @@ main {
   }
 }
 
-@media (max-width: 860px) {
+@media (max-width: 1100px) {
   html {
     scroll-padding-top: 150px;
   }
@@ -523,6 +531,18 @@ main {
   .nav a:first-child[aria-current="page"]::after {
     left: 0;
   }
+  .tool-btn {
+    height: 36px;
+  }
+  .locale-switch {
+    height: auto;
+  }
+  .locale-switch button {
+    min-height: 36px;
+  }
+}
+
+@media (max-width: 560px) {
   /* Visually hidden, still the button's accessible name. */
   .tool-btn .tool-btn__text {
     position: absolute;
@@ -533,8 +553,31 @@ main {
     white-space: nowrap;
   }
   .tool-btn {
-    padding: 0 10px;
+    padding: 0 12px;
   }
+  .locale-switch__full {
+    display: none;
+  }
+  .locale-switch__short {
+    display: inline;
+  }
+  .nav a {
+    padding: 10px 7px;
+    font-size: 13px;
+  }
+  .nav a:last-child {
+    padding-right: 0;
+  }
+  .nav a[aria-current="page"]::after {
+    left: 7px;
+    right: 7px;
+  }
+  .nav a:last-child[aria-current="page"]::after {
+    right: 0;
+  }
+}
+
+@media (max-width: 860px) {
   .span-3,
   .span-4,
   .span-5,

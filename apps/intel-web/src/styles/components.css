@@ -712,6 +712,9 @@ button.chip:hover {
 .tiles--4 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
+.tiles--5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
 .tiles--6 {
   grid-template-columns: repeat(6, minmax(0, 1fr));
 }
@@ -1258,12 +1261,6 @@ html:has(dialog[open]) {
   overflow-wrap: anywhere;
 }
 
-.fact-pop__jump {
-  justify-self: start;
-  font-size: 12px;
-  color: var(--accent-ink);
-}
-
 /* Opportunity board */
 
 .board {
@@ -1272,7 +1269,7 @@ html:has(dialog[open]) {
   padding: 0;
 }
 
-.board li a {
+.board__row {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) minmax(60px, 0.8fr) 48px 34px;
   gap: 10px;
@@ -1283,12 +1280,8 @@ html:has(dialog[open]) {
   font-size: 13.5px;
 }
 
-.board li:last-child a {
+.board li:last-child .board__row {
   border-bottom: 0;
-}
-
-.board li a:hover {
-  background: var(--paper-2);
 }
 
 .board__rank {
@@ -1497,48 +1490,6 @@ html:has(dialog[open]) {
   stroke: var(--ink);
   stroke-width: 1.5;
   stroke-dasharray: 3 3;
-}
-
-/* Evidence ledger: four columns on desktop, three that fit on a phone. */
-
-.ledger-table {
-  table-layout: fixed;
-}
-
-.ledger-table__id {
-  width: 64px;
-}
-
-.ledger-table th.r,
-.ledger-table__value {
-  width: 128px;
-}
-
-.ledger-table th.ledger-table__wide.r,
-td.ledger-table__wide.r {
-  width: 108px;
-}
-
-.ledger-table th.ledger-table__wide:not(.r) {
-  width: 150px;
-}
-
-.ledger-table th.ledger-table__wide:last-child {
-  width: 96px;
-}
-
-.ledger-table__label {
-  overflow-wrap: anywhere;
-}
-
-.ledger-table__value {
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-td.ledger-table__wide {
-  overflow-wrap: anywhere;
-  font-size: 12.5px;
 }
 
 /* Archive */
@@ -2663,158 +2614,425 @@ td.ledger-table__wide {
   font-weight: 600;
 }
 
+/* ================= term tip ================= */
+
+.term-tip {
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.term-tip__btn {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--ink-4);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink-3);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* A 36px hit area around the 18px glyph. */
+.term-tip__btn::after {
+  content: "";
+  position: absolute;
+  inset: -9px;
+}
+
+.term-tip__btn:hover,
+.term-tip__btn[aria-expanded="true"] {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+
+.term-tip__pop {
+  position: fixed;
+  z-index: 60;
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  color: var(--ink-2);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.term-tip__term {
+  color: var(--ink);
+}
+
 /* ================= simulator ================= */
 
-.sim__grid {
+.sim-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+}
+
+.sim-head h1 {
+  font-size: clamp(22px, 2.2vw, 26px);
+  line-height: 1.2;
+}
+
+.sim-head__fx {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.sim-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.sim-presets button {
+  min-height: 38px;
+  padding: 0 16px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sim-presets button:hover {
+  border-color: var(--ink-3);
+}
+
+.sim-presets button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+
+.sim-layout {
+  display: grid;
+  gap: clamp(12px, 1.4vw, 16px);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  grid-template-rows: auto 1fr;
+  grid-template-areas:
+    "inputs verdict"
+    "inputs details";
   align-items: start;
 }
 
-.sim__inputs {
-  display: grid;
-  gap: 0;
+.sim-inputs {
+  grid-area: inputs;
+  min-width: 0;
 }
 
-.sim__out {
+.sim-verdict {
+  grid-area: verdict;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sim-details {
+  grid-area: details;
   display: grid;
   gap: clamp(12px, 1.4vw, 16px);
   min-width: 0;
 }
 
-.field-group {
-  display: grid;
-  gap: 8px;
-  padding: 12px 0;
+/* Input groups */
+
+.sim-group {
+  min-width: 0;
+  margin: 0;
+  padding: 14px 0;
+  border: 0;
   border-top: 1px solid var(--rule-soft);
 }
 
-.field-group:first-child {
+.sim-group:first-child {
   padding-top: 0;
   border-top: 0;
 }
 
-.field-group h3 {
+.sim-group > legend,
+.sim-ref > summary {
+  float: left;
+  width: 100%;
+  padding: 0;
   font-size: 12px;
   font-weight: 600;
   color: var(--ink-3);
 }
 
-.field-group--price .field label {
-  font-size: 14px;
+.sim-group > legend + * {
+  clear: both;
 }
 
-.field-group--price .field__input input {
-  font-size: 16px;
+.sim-group > :not(legend, summary) {
+  margin-top: 10px;
+}
+
+.sim-ref > summary {
+  float: none;
+  min-height: 28px;
+  cursor: pointer;
+}
+
+.sim-price {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.sim-price label {
+  font-size: 14px;
   font-weight: 650;
 }
 
-.select select {
-  width: 100%;
-  height: 36px;
-  padding: 0 10px;
-  border: 1px solid var(--rule);
-  border-radius: var(--radius);
-  background: var(--surface);
-  font-size: 14px;
-}
-
-.select select:focus {
-  border-color: var(--ink);
-}
-
-.field {
-  display: grid;
-  grid-template-columns: minmax(84px, 0.8fr) minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: center;
-}
-
-.field label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  white-space: nowrap;
-}
-
-.origin {
-  padding: 0 4px;
-  border-radius: 3px;
-  font-size: 10px;
-  font-weight: 500;
-  line-height: 15px;
-}
-
-.origin--example {
-  border: 1px dashed var(--gold);
-  color: var(--gold);
-}
-
-.origin--data {
-  background: var(--accent-wash);
-  color: var(--accent-ink);
-}
-
-.field__range {
-  width: 100%;
-  min-width: 0;
-  accent-color: var(--ink);
-}
-
-.field__input {
+.sim-price__input {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
+  gap: 6px;
+  font-weight: 650;
 }
 
-.field__input input {
-  width: 76px;
-  height: 30px;
-  padding: 0 6px;
-  border: 1px solid var(--rule);
+.sim-price__input input {
+  width: 124px;
+  height: 42px;
+  padding: 0 10px;
+  border: 1px solid var(--ink);
   border-radius: var(--radius);
   background: var(--surface);
-  font-size: 14px;
+  font-size: 20px;
+  font-weight: 700;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
-.field__input .muted {
-  min-width: 36px;
+.sim-price__range {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 28px;
+  accent-color: var(--ink);
 }
 
-.presets {
+.sim-channels {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
 
-.presets button {
+.sim-channels button {
   display: grid;
-  gap: 1px;
-  padding: 7px 9px;
+  align-content: center;
+  gap: 2px;
+  min-height: 52px;
+  padding: 8px 10px;
   border: 1px solid var(--rule);
   border-radius: var(--radius);
   background: var(--surface);
   text-align: left;
 }
 
-.presets button b {
-  font-size: 13px;
+.sim-channels button b {
+  font-size: 13.5px;
 }
 
-.presets button .num {
+.sim-channels button .num {
   font-size: 11.5px;
   color: var(--ink-3);
 }
 
-.presets button:hover {
+.sim-channels button:hover {
   border-color: var(--ink-3);
 }
 
-.presets button[aria-checked="true"] {
+.sim-channels button[aria-checked="true"] {
   border-color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.sim-sub {
+  display: grid;
+  gap: 10px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--ink);
+  background: var(--paper);
+}
+
+.sim-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 36px;
+}
+
+.sim-field__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.sim-field__input {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.sim-field__input input,
+.sim-field__input select,
+.sim-ref select {
+  height: 34px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sim-field__input input {
+  width: 88px;
+  padding: 0 8px;
+  text-align: right;
+}
+
+.sim-field__input select {
+  max-width: 220px;
+  padding: 0 8px;
+}
+
+.sim-field__unit {
+  min-width: 22px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.sim-field--range {
+  display: grid;
+  justify-content: stretch;
+  gap: 2px;
+}
+
+.sim-field--range .sim-field__label {
+  display: flex;
+}
+
+.sim-field--range .num {
+  margin-left: auto;
+  font-weight: 650;
+}
+
+.sim-field--range input[type="range"] {
+  width: 100%;
+  height: 28px;
+  accent-color: var(--ink);
+}
+
+.sim-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  font-size: 13px;
+}
+
+.sim-check input {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ink);
+}
+
+.sim-seg {
+  display: flex;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.sim-seg button {
+  flex: 1 1 0;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.sim-seg button + button {
+  border-left: 1px solid var(--rule);
+}
+
+.sim-seg button[aria-checked="true"],
+.sim-pills button[aria-checked="true"] {
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+}
+
+.sim-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sim-pills button {
+  min-height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.sim-pills button[aria-checked="true"] {
+  border-color: var(--ink);
+}
+
+.sim-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+.sim-ref select {
+  width: 100%;
+  padding: 0 8px;
+}
+
+.sim-ref__band {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sim-ref__band .chip {
+  height: 36px;
 }
 
 .prefill {
@@ -2823,7 +3041,6 @@ td.ledger-table__wide {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin: 4px 0 8px;
   padding: 8px 10px;
   border: 1px solid color-mix(in oklab, var(--accent) 45%, var(--rule));
   border-radius: var(--radius);
@@ -2831,9 +3048,207 @@ td.ledger-table__wide {
   font-size: 13px;
 }
 
-.verdict--loss .tile:first-child .tile__value {
-  color: var(--signal-ink);
+/* Hero verdict */
+
+.sim-hero {
+  border: 1px solid var(--rule);
+  border-top-width: 3px;
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
 }
+
+.sim-hero--healthy {
+  border-top-color: var(--ok);
+}
+
+.sim-hero--thin {
+  border-top-color: var(--partial);
+}
+
+.sim-hero--loss {
+  border-top-color: var(--error);
+}
+
+.sim-hero__tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--rule-soft);
+}
+
+.sim-kpi {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 14px 16px;
+  background: var(--surface);
+}
+
+.sim-kpi__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 18px;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.sim-kpi__value {
+  font-size: clamp(22px, 2.3vw, 30px);
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sim-kpi__sub {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.sim-kpi--healthy .sim-kpi__value,
+.sim-kpi--healthy .sim-kpi__sub,
+.sim-pos {
+  color: var(--ok);
+}
+
+.sim-kpi--thin .sim-kpi__value,
+.sim-kpi--thin .sim-kpi__sub {
+  color: var(--partial);
+}
+
+.sim-kpi--loss .sim-kpi__value,
+.sim-kpi--loss .sim-kpi__sub,
+.sim-neg {
+  color: var(--error);
+}
+
+.sim-hero__line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin: 0;
+  padding: 10px 16px;
+  border-top: 1px solid var(--rule-soft);
+  font-size: 12.5px;
+}
+
+.sim-hero__line div {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.sim-hero__line dt {
+  color: var(--ink-3);
+}
+
+.sim-hero__line dd {
+  margin: 0;
+  font-weight: 650;
+}
+
+/* Price cliff guard */
+
+.sim-cliff {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  border: 1px solid;
+  border-radius: var(--radius);
+  font-size: 13.5px;
+}
+
+.sim-cliff__title {
+  font-size: 15px;
+}
+
+.sim-cliff--dead {
+  border-color: var(--error);
+  background: color-mix(in oklab, var(--error) 9%, var(--surface));
+  box-shadow: inset 4px 0 0 var(--error);
+}
+
+.sim-cliff--dead .sim-cliff__title {
+  color: var(--error);
+}
+
+.sim-cliff--near {
+  border-color: color-mix(in oklab, var(--partial) 60%, var(--rule));
+  background: color-mix(in oklab, var(--partial) 10%, var(--surface));
+  box-shadow: inset 4px 0 0 var(--partial);
+}
+
+.sim-cliff--near .sim-cliff__title {
+  color: var(--partial);
+}
+
+.sim-cliff__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.sim-cliff__actions .btn {
+  height: auto;
+  min-height: 38px;
+  white-space: normal;
+}
+
+.btn--alert {
+  border-color: var(--error);
+  background: var(--error);
+  color: var(--on-strong);
+  font-weight: 650;
+}
+
+.btn--alert:hover {
+  border-color: var(--error);
+  background: color-mix(in oklab, var(--error) 85%, var(--ink));
+}
+
+/* Channel comparison */
+
+.channels tbody tr {
+  cursor: pointer;
+}
+
+.channels tr[data-active="true"] td {
+  background: var(--paper-2);
+  font-weight: 600;
+}
+
+.channels .link-btn {
+  min-height: 36px;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.channels__bar {
+  width: 20%;
+  min-width: 72px;
+}
+
+.sim-badge {
+  display: inline-flex;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--gold-wash);
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sim-compare .sim-note {
+  margin-top: 8px;
+}
+
+/* Cost stack */
 
 .stack__bar {
   position: relative;
@@ -2873,14 +3288,23 @@ td.ledger-table__wide {
   background: var(--ink-4);
 }
 .tone-6 {
-  background: var(--signal);
+  background: color-mix(in oklab, var(--error) 45%, var(--paper));
+}
+.tone-7 {
+  background: color-mix(in oklab, var(--running) 55%, var(--paper));
+}
+.tone-8 {
+  background: var(--running);
+}
+.tone-9 {
+  background: color-mix(in oklab, var(--gold) 45%, var(--paper));
 }
 .tone-profit,
 .stack__seg--profit {
-  background: var(--accent);
+  background: var(--ok);
 }
 .tone-loss {
-  background: repeating-linear-gradient(45deg, var(--signal) 0 2px, transparent 2px 4px);
+  background: repeating-linear-gradient(45deg, var(--error) 0 2px, transparent 2px 4px);
 }
 
 .stack__table {
@@ -2893,44 +3317,55 @@ td.ledger-table__wide {
 }
 
 .stack__table td + td {
+  width: 96px;
   padding-left: 12px;
-  width: 90px;
 }
 
 .stack__total td {
-  border-bottom: 0;
   padding-top: 6px;
+  border-bottom: 0;
   font-weight: 650;
 }
 
-.channels tr[data-active="true"] td {
-  background: var(--paper-2);
-  font-weight: 600;
+@media (max-width: 1080px) {
+  .sim-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas:
+      "verdict"
+      "inputs"
+      "details";
+  }
 }
 
-.channels__bar {
-  width: 22%;
-  min-width: 80px;
-}
-
-.position {
-  display: grid;
-  gap: 4px;
-  list-style: none;
-  margin: 10px 0 0;
-  padding: 0;
-}
-
-.position li {
-  display: grid;
-  grid-template-columns: minmax(80px, 0.7fr) minmax(0, 2fr) 44px;
-  gap: 10px;
-  align-items: center;
-  font-size: 12.5px;
-}
-
-.position li > .num {
-  text-align: right;
+@media (max-width: 640px) {
+  .sim-hero__tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sim-kpi {
+    padding: 12px;
+  }
+  .sim-kpi__value {
+    font-size: 22px;
+  }
+  /* 16px stops iOS Safari from zooming into a focused field. */
+  .sim input,
+  .sim select {
+    font-size: 16px;
+  }
+  .sim-price__input input {
+    font-size: 20px;
+  }
+  .sim-field__input select {
+    max-width: 180px;
+  }
+  .sim-presets button {
+    flex: 1 1 auto;
+    padding: 0 12px;
+  }
+  .stack__table td + td {
+    width: 84px;
+  }
 }
 
 /* ================= pipeline ================= */
@@ -3019,6 +3454,7 @@ td.ledger-table__wide {
 /* ================= responsive ================= */
 
 @media (max-width: 1080px) {
+  .tiles--5,
   .tiles--6 {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -3032,9 +3468,7 @@ td.ledger-table__wide {
     grid-template-columns: minmax(0, 1fr);
   }
   .geo__body .span-7,
-  .geo__body .span-5,
-  .sim__grid .span-5,
-  .sim__grid .span-7 {
+  .geo__body .span-5 {
     grid-column: 1 / -1;
   }
   .geo__map-col {
@@ -3063,6 +3497,7 @@ td.ledger-table__wide {
 }
 
 @media (max-width: 640px) {
+  .tiles--5,
   .tiles--6,
   .tiles--3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3073,10 +3508,10 @@ td.ledger-table__wide {
   .signal__facts {
     grid-template-columns: minmax(0, 1fr);
   }
-  .board li a {
+  .board__row {
     grid-template-columns: 18px minmax(0, 1fr) 56px 44px;
   }
-  .board li a .board__cov {
+  .board__row .board__cov {
     display: none;
   }
   .wave__row {
@@ -3103,17 +3538,6 @@ td.ledger-table__wide {
   }
   .cal__days {
     font-size: 20px;
-  }
-  /* The ledger keeps id, label and value; the raw value, source and period stay in the fact popover. */
-  .ledger-table__wide {
-    display: none;
-  }
-  .ledger-table__id {
-    width: 48px;
-  }
-  .ledger-table th.r,
-  .ledger-table__value {
-    width: 112px;
   }
   .hbars__name {
     flex-basis: 34%;
@@ -3143,16 +3567,6 @@ td.ledger-table__wide {
   .ranking button {
     grid-template-columns: 18px 26px minmax(0, 1fr) 40px 84px;
     gap: 8px;
-  }
-  .field {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .field__range {
-    grid-column: 1 / -1;
-    grid-row: 2;
-  }
-  .presets {
-    grid-template-columns: minmax(0, 1fr);
   }
   .channels__bar,
   .creators__cat,

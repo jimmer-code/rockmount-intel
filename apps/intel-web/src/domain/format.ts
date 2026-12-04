@@ -1,15 +1,17 @@
-// Number and date formatting for a Simplified Chinese reader looking at Brazilian data.
+// Number and date formatting for Brazilian data. Every helper reads for a Simplified Chinese reader
+// by default; the trailing `locale` argument switches separators to pt-BR (R$ 49,90).
 // Large magnitudes use 万 / 亿; currency keeps its own symbol (R$, US$, ¥).
+import type { Locale } from '../i18n/types.ts';
 
 const DASH = '—';
 
-function fixed(value: number, digits: number): string {
-  return value.toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+function fixed(value: number, digits: number, locale: Locale = 'zh-CN'): string {
+  return value.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
 
-export function fmtNumber(value: number | null | undefined, digits = 0): string {
+export function fmtNumber(value: number | null | undefined, digits = 0, locale: Locale = 'zh-CN'): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return DASH;
-  return fixed(value, digits);
+  return fixed(value, digits, locale);
 }
 
 export function fmtCompact(value: number | null | undefined, digits = 2): string {
@@ -20,10 +22,16 @@ export function fmtCompact(value: number | null | undefined, digits = 2): string
   return fixed(value, abs < 10 && !Number.isInteger(value) ? digits : 0);
 }
 
-export function fmtBrl(value: number | null | undefined, digits = 2): string {
+export function fmtBrl(value: number | null | undefined, digits = 2, locale: Locale = 'zh-CN'): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return DASH;
   const sign = value < 0 ? '−' : '';
-  return `${sign}R$ ${fixed(Math.abs(value), digits)}`;
+  return `${sign}R$ ${fixed(Math.abs(value), digits, locale)}`;
+}
+
+export function fmtCny(value: number | null | undefined, digits = 2, locale: Locale = 'zh-CN'): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return DASH;
+  const sign = value < 0 ? '−' : '';
+  return `${sign}¥${fixed(Math.abs(value), digits, locale)}`;
 }
 
 export function fmtUsdCompact(value: number | null | undefined): string {
@@ -31,21 +39,21 @@ export function fmtUsdCompact(value: number | null | undefined): string {
   return `US$ ${fmtCompact(value)}`;
 }
 
-export function fmtPct(value: number | null | undefined, digits = 2): string {
+export function fmtPct(value: number | null | undefined, digits = 2, locale: Locale = 'zh-CN'): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return DASH;
-  return `${fixed(value, digits)}%`;
+  return `${fixed(value, digits, locale)}%`;
 }
 
-export function fmtSignedPct(value: number | null | undefined, digits = 2): string {
+export function fmtSignedPct(value: number | null | undefined, digits = 2, locale: Locale = 'zh-CN'): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return DASH;
   const sign = value > 0 ? '+' : value < 0 ? '−' : '±';
-  return `${sign}${fixed(Math.abs(value), digits)}%`;
+  return `${sign}${fixed(Math.abs(value), digits, locale)}%`;
 }
 
-export function fmtSigned(value: number | null | undefined, digits = 2): string {
+export function fmtSigned(value: number | null | undefined, digits = 2, locale: Locale = 'zh-CN'): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return DASH;
   const sign = value > 0 ? '+' : value < 0 ? '−' : '';
-  return `${sign}${fixed(Math.abs(value), digits)}`;
+  return `${sign}${fixed(Math.abs(value), digits, locale)}`;
 }
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];

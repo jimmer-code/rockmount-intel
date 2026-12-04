@@ -1,5 +1,6 @@
-import { Component, Fragment, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode, type RefObject } from 'react';
+import { Component, Fragment, type ContextType, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode, type RefObject } from 'react';
 import type { ConnectorHealthStatus } from '../data/contract.ts';
+import { I18nContext, useI18n } from '../i18n/index.tsx';
 
 export function BrandMark({ className = 'brand__mark' }: { className?: string }) {
   return (
@@ -45,11 +46,12 @@ export function Panel({
 
 // A signed change with its direction arrow; `good` says which direction reads as favourable.
 export function Delta({ value, digits = 2, good = 'up', suffix = '%' }: { value: number | null; digits?: number; good?: 'up' | 'down' | 'none'; suffix?: string }) {
+  const { locale } = useI18n();
   if (value === null || !Number.isFinite(value)) return <span className="delta">—</span>;
   const sign = value > 0 ? '+' : value < 0 ? '−' : '±';
   const arrow = value > 0 ? '▲' : value < 0 ? '▼' : '';
   const tone = good === 'none' || value === 0 ? '' : (value > 0) === (good === 'up') ? 'up' : 'down';
-  const text = Math.abs(value).toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  const text = Math.abs(value).toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits });
   return (
     <span className={`delta ${tone}`}>
       {arrow ? <span aria-hidden="true">{arrow}</span> : null}
@@ -241,9 +243,10 @@ export function Sheet({
   );
 }
 
-export function CloseButton({ onClick, label = '关闭' }: { onClick: () => void; label?: string }) {
+export function CloseButton({ onClick, label }: { onClick: () => void; label?: string }) {
+  const { t } = useI18n();
   return (
-    <button type="button" className="close-btn" onClick={onClick} aria-label={label}>
+    <button type="button" className="close-btn" onClick={onClick} aria-label={label ?? t('common.close')}>
       <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
         <path d="M2 2 L12 12 M12 2 L2 12" stroke="currentColor" strokeWidth="1.6" />
       </svg>
@@ -253,10 +256,11 @@ export function CloseButton({ onClick, label = '关闭' }: { onClick: () => void
 
 // ---------- loading & failure ----------
 
-export function Loading({ label = '正在载入快照', rows = 3 }: { label?: string; rows?: number }) {
+export function Loading({ label, rows = 3 }: { label?: string; rows?: number }) {
+  const { t } = useI18n();
   return (
     <div className="loading" role="status" aria-live="polite">
-      <span className="loading__label">{label}</span>
+      <span className="loading__label">{label ?? t('common.loading')}</span>
       {Array.from({ length: rows }, (_, i) => (
         <span key={i} className="loading__bar" style={{ width: `${92 - i * 17}%` }} />
       ))}
@@ -270,6 +274,8 @@ interface BoundaryState {
 }
 
 export class Boundary extends Component<{ children: ReactNode; label: string; onRetry?: () => void }, BoundaryState> {
+  static contextType = I18nContext;
+  declare context: ContextType<typeof I18nContext>;
   state: BoundaryState = { error: null, attempt: 0 };
 
   static getDerivedStateFromError(error: Error): Partial<BoundaryState> {
@@ -283,17 +289,18 @@ export class Boundary extends Component<{ children: ReactNode; label: string; on
   render() {
     const { error, attempt } = this.state;
     if (error) {
+      const { t } = this.context;
       return (
         <div className="failure" role="alert">
           <div className="failure__head">
-            <StatusIcon status="error" /> 数据切片暂不可用 · <span className="mono">{this.props.label}</span>
+            <StatusIcon status="error" /> {t('common.sliceUnavailable')} · <span className="mono">{this.props.label}</span>
           </div>
           <p>{error.message}</p>
           <button type="button" className="btn" onClick={() => {
               this.props.onRetry?.();
               this.setState({ error: null, attempt: attempt + 1 });
             }}>
-            重新载入
+            {t('common.reload')}
           </button>
         </div>
       );

@@ -1,122 +1,124 @@
 import { Suspense, useState, type ReactNode } from 'react';
-import { Link, navigate, ROUTES, useLocation } from '../app/router.tsx';
-import { DataBoundary, useOverlay, useSnapshot, useSnapshots } from '../app/data.tsx';
+import { Link, NAV_ROUTES, useLocation } from '../app/router.tsx';
+import { DataBoundary, useOverlay, useSnapshots } from '../app/data.tsx';
 import { fmtCompact, fmtNumber, fmtPct } from '../domain/format.ts';
-import { PUBLIC_SCHEMA_VERSION, PRIVATE_OVERLAY_SCHEMA_VERSION } from '../data/contract.ts';
-import { BrandMark, Delta, Spark, StatusIcon } from '../ui/primitives.tsx';
+import { useI18n, type Locale } from '../i18n/index.tsx';
+import { BrandMark, Delta, Spark } from '../ui/primitives.tsx';
 import { LensDrawer } from './LensDrawer.tsx';
 
-function EditionPicker() {
-  const manifest = useSnapshot('manifest');
-  const { params, route } = useLocation();
-  const latest = manifest.editionDate;
-  const current = route?.key === 'pulse' ? params.get('ed') ?? latest : latest;
-  const editions = manifest.editions.length ? manifest.editions : [{ date: latest, path: '', headline: '', opportunityCount: 0 }];
-  return (
-    <label className="edition-select" title={editions.length > 1 ? '切换历史版次' : '目前只有 1 期归档'}>
-      <span className="visually-hidden">版次</span>
-      <select
-        value={current}
-        disabled={editions.length < 2}
-        onChange={event => navigate(event.target.value === latest ? '/' : `/?ed=${event.target.value}`)}
-      >
-        {editions.map(e => (
-          <option key={e.date} value={e.date}>
-            {e.date === latest ? `${e.date} · 最新` : e.date}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-
 function Ticker() {
-  const [macro, health] = useSnapshots('macro', 'health');
+  const [macro] = useSnapshots('macro');
+  const { locale, sellerMode, t } = useI18n();
   const m = macro.latest;
-  const ok = health.statusCounts.ok;
-  const total = health.connectors.length;
-  const attention = total - ok;
   return (
     <div className="ticker">
-      <div className="wrap ticker__row" aria-label="宏观与管线读数">
+      <div className="wrap ticker__row" aria-label={t('ticker.label')}>
         <div className="tick">
           <span className="tick__label">USD/BRL</span>
-          <span className="tick__value">{fmtNumber(m.usdBrl, 4)}</span>
+          <span className="tick__value">{fmtNumber(m.usdBrl, 4, locale)}</span>
           <Delta value={m.usdBrlDeltaPct} good="none" />
           <Spark values={macro.series.usdBrl.map(p => p.value)} width={64} height={18} />
         </div>
+        {sellerMode === 'cn_crossborder' ? (
+          <div className="tick">
+            <span className="tick__label">CNY/BRL</span>
+            <span className="tick__value">{fmtNumber(m.cnyBrlEstimate, 4, locale)}</span>
+          </div>
+        ) : null}
         <div className="tick">
-          <span className="tick__label">CNY/BRL</span>
-          <span className="tick__value">{fmtNumber(m.cnyBrlEstimate, 4)}</span>
-        </div>
-        <div className="tick">
-          <span className="tick__label">30 日振幅</span>
-          <span className="tick__value">{fmtPct(m.usdBrl30dVolatilityPct)}</span>
+          <span className="tick__label">{t('ticker.vol30d')}</span>
+          <span className="tick__value">{fmtPct(m.usdBrl30dVolatilityPct, 2, locale)}</span>
         </div>
         <div className="tick">
           <span className="tick__label">Selic</span>
-          <span className="tick__value">{fmtPct(m.selicPct)}</span>
+          <span className="tick__value">{fmtPct(m.selicPct, 2, locale)}</span>
         </div>
         <div className="tick">
-          <span className="tick__label">IPCA 月</span>
-          <span className="tick__value">{fmtPct(m.ipcaMonthlyPct)}</span>
+          <span className="tick__label">{t('ticker.ipca')}</span>
+          <span className="tick__value">{fmtPct(m.ipcaMonthlyPct, 2, locale)}</span>
         </div>
-        <div className="tick">
-          <span className="tick__label">中国→巴西 {m.chinaImportPeriod ?? ''}</span>
-          <span className="tick__value">US$ {fmtCompact(m.chinaImportTotalUsd)}</span>
-          <Delta value={m.chinaImportMomPct} good="none" />
-        </div>
-        <Link className="tick" to="/pipeline">
-          <StatusIcon status={attention > 0 ? 'partial' : 'ok'} />
-          <span className="tick__label">来源</span>
-          <span className="tick__value">
-            {ok}/{total}
-          </span>
-        </Link>
+        {sellerMode === 'cn_crossborder' ? (
+          <div className="tick">
+            <span className="tick__label">
+              {t('ticker.chinaImports')} {m.chinaImportPeriod ?? ''}
+            </span>
+            <span className="tick__value">US$ {fmtCompact(m.chinaImportTotalUsd)}</span>
+            <Delta value={m.chinaImportMomPct} good="none" />
+          </div>
+        ) : null}
       </div>
+    </div>
+  );
+}
+
+// Each option names itself in its own language, so a reader can always find the way back.
+const LOCALE_OPTIONS: ReadonlyArray<{ locale: Locale; full: string; short: string }> = [
+  { locale: 'zh-CN', full: '🇨🇳 中文出海', short: '🇨🇳 中文' },
+  { locale: 'pt-BR', full: '🇧🇷 Português (BR)', short: '🇧🇷 PT' },
+];
+
+function LocaleSwitch() {
+  const { locale, setLocale, t } = useI18n();
+  return (
+    <div className="locale-switch" role="radiogroup" aria-label={t('locale.label')}>
+      {LOCALE_OPTIONS.map(o => (
+        <button
+          key={o.locale}
+          type="button"
+          role="radio"
+          lang={o.locale}
+          aria-checked={locale === o.locale}
+          aria-label={o.full}
+          onClick={() => setLocale(o.locale)}
+        >
+          <span className="locale-switch__full" aria-hidden="true">
+            {o.full}
+          </span>
+          <span className="locale-switch__short" aria-hidden="true">
+            {o.short}
+          </span>
+        </button>
+      ))}
     </div>
   );
 }
 
 function LensButton({ onOpen }: { onOpen: () => void }) {
   const { overlay } = useOverlay();
+  const { t } = useI18n();
   return (
     <button type="button" className="tool-btn" data-live={overlay !== null} onClick={onOpen} aria-haspopup="dialog">
       <span className="lamp" aria-hidden="true" />
-      <span className="tool-btn__text">{overlay ? `私域：${overlay.tenantLabel}` : '私域透镜'}</span>
-      <span className="visually-hidden">{overlay ? '' : '（未连接，公开模式）'}</span>
+      <span className="tool-btn__text">{overlay ? t('lens.buttonLive', { tenant: overlay.tenantLabel }) : t('lens.button')}</span>
     </button>
   );
 }
 
 export function Shell({ children }: { children: ReactNode }) {
   const { route } = useLocation();
+  const { t } = useI18n();
   const [lensOpen, setLensOpen] = useState(false);
   return (
     <>
       <a className="skip" href="#main">
-        跳到正文
+        {t('shell.skip')}
       </a>
       <header className="mast">
         <div className="wrap mast__row">
-          <Link className="brand" to="/" aria-label="Rockmount 首页">
+          <Link className="brand" to="/" aria-label={t('shell.home')}>
             <BrandMark />
             <span className="brand__name">ROCKMOUNT</span>
-            <span className="brand__desk">巴西市场情报台</span>
+            <span className="brand__desk">{t('brand.subtitle')}</span>
           </Link>
-          <nav className="nav" aria-label="主导航">
-            {ROUTES.map(r => (
+          <nav className="nav" aria-label={t('shell.nav')}>
+            {NAV_ROUTES.map(r => (
               <Link key={r.key} to={r.path} aria-current={route?.key === r.key ? 'page' : undefined}>
-                {r.label}
+                {t(r.label)}
               </Link>
             ))}
           </nav>
           <div className="mast__tools">
-            <DataBoundary label="manifest">
-              <Suspense fallback={null}>
-                <EditionPicker />
-              </Suspense>
-            </DataBoundary>
+            <LocaleSwitch />
             <LensButton onOpen={() => setLensOpen(true)} />
           </div>
         </div>
@@ -132,10 +134,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <footer className="foot">
         <div className="wrap foot__row">
           <span className="brand__name">ROCKMOUNT</span>
-          <a href="/data/manifest.json">公开数据 v{PUBLIC_SCHEMA_VERSION}</a>
-          <span>私域契约 v{PRIVATE_OVERLAY_SCHEMA_VERSION}</span>
-          <a href="/llms.txt">llms.txt</a>
-          <span>公开脱敏快照 · 不构成投资或经营建议</span>
+          <span>{t('footer.disclaimer')}</span>
         </div>
       </footer>
       <LensDrawer open={lensOpen} onClose={() => setLensOpen(false)} />

@@ -140,7 +140,7 @@ export default function Pipeline() {
           <ol className="editions">
             {manifest.editions.map(e => (
               <li key={e.date}>
-                <Link to={e.date === manifest.editionDate ? '/' : `/?ed=${e.date}`}>
+                <Link to={e.date === manifest.editionDate ? '/pulse' : `/pulse?ed=${e.date}`}>
                   <span className="num nowrap">{e.date}</span>
                   <span className="editions__headline">{e.headline}</span>
                   <span className="num muted nowrap">{e.opportunityCount} 机会</span>
