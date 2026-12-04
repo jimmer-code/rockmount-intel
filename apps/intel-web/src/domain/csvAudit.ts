@@ -327,9 +327,6 @@ export type CsvField =
 
 type ResolvedColumns = Partial<Record<CsvField, number>>;
 
-// Order matters: a header is claimed by the first field whose alias matches. `frete internacional`
-// must win over `frete`, reverse freight over last-mile freight, `preço de custo` over `preço`, and
-// `uf origem` over `uf`.
 const COLUMN_SPECS: readonly { field: CsvField; aliases: readonly string[] }[] = [
   { field: 'firstMile', aliases: ['头程', '国际头程', 'frete internacional', 'first_mile', 'firstmile'] },
   {
@@ -440,18 +437,29 @@ function aliasMatches(header: string, alias: string): boolean {
   return header.includes(alias);
 }
 
+function matchSpecificity(header: string, alias: string): number {
+  if (!aliasMatches(header, alias)) return 0;
+  return (header === alias ? 10_000 : 0) + alias.length;
+}
+
 function resolveColumns(headers: readonly string[]): ResolvedColumns {
   const resolved: ResolvedColumns = {};
   for (const [index, rawHeader] of headers.entries()) {
     const header = fold(rawHeader);
     if (!header) continue;
+    let bestField: CsvField | null = null;
+    let bestScore = 0;
     for (const spec of COLUMN_INDEX) {
       if (resolved[spec.field] !== undefined) continue;
-      if (spec.aliases.some(alias => aliasMatches(header, alias))) {
-        resolved[spec.field] = index;
-        break;
+      for (const alias of spec.aliases) {
+        const score = matchSpecificity(header, alias);
+        if (score > bestScore) {
+          bestScore = score;
+          bestField = spec.field;
+        }
       }
     }
+    if (bestField !== null) resolved[bestField] = index;
   }
   return resolved;
 }

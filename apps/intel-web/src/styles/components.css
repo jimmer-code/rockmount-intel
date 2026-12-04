@@ -4060,6 +4060,7 @@ html:has(dialog[open]) {
 }
 
 .csv-table__sku {
+  min-width: 128px;
   max-width: 180px;
   overflow-wrap: anywhere;
 }
