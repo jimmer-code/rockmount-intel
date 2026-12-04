@@ -303,7 +303,6 @@ describe('platform fulfillment mutual exclusion on the geo map', () => {
     const self = map('SP', baseState);
     const spFba = fba.rows.find(r => r.stateCode === 'SP')!;
     const amFba = fba.rows.find(r => r.stateCode === 'AM')!;
-    // FBA freight is the flat platform rate in every state: corridor multipliers must not scale it.
     assert.equal(spFba.estimatedFreightBrl, amFba.estimatedFreightBrl);
     const spSelf = self.rows.find(r => r.stateCode === 'SP')!;
     const amSelf = self.rows.find(r => r.stateCode === 'AM')!;
@@ -320,7 +319,6 @@ describe('platform fulfillment mutual exclusion on the geo map', () => {
     const result = map('SP', mlState);
     const sp = result.rows.find(r => r.stateCode === 'SP')!;
     const am = result.rows.find(r => r.stateCode === 'AM')!;
-    // 300g–500g surcharge is R$18.90 flat in every state: no corridor multiplication, no addition.
     assert.equal(sp.estimatedFreightBrl, 18.9);
     assert.equal(am.estimatedFreightBrl, 18.9);
   });

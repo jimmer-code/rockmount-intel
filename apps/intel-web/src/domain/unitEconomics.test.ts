@@ -780,7 +780,6 @@ describe('V2.1 kit comparison', () => {
     const rows = computeKitComparison('mercadolivre', input);
     const single = computeOrderEconomics('mercadolivre', input)!;
     assert.ok(rows[1]!.netProfitBrl > rows[0]!.netProfitBrl);
-    // goods cost doubles, but the Envios freight is paid once per order, not per unit.
     close(rows[1]!.lastMilePerUnitBrl, single.costStack.lastMileBrl / 2, 1e-6);
   });
 
@@ -823,13 +822,11 @@ describe('V2.1 pro tax and capital cost', () => {
     close(tax.pisCofinsGrossBrl, 9.25);
     close(tax.pisCofinsCreditBrl, 12 * 0.0925);
     close(tax.pisCofinsBrl, 9.25 - 12 * 0.0925);
-    // Amazon professional self: 14% commission, no fixed fee; freight is the seller's R$6.
     close(result.costStack.platformFeeBrl, 14);
     close(result.costStack.goodsBrl + result.costStack.lastMileBrl + result.costStack.platformFeeBrl, 32);
     close(tax.preIncomeTaxProfitBrl, 100 - 32 - tax.pisCofinsBrl);
     close(tax.irpjCsllBrl, (100 - 32 - tax.pisCofinsBrl) * 0.24);
     close(result.netProfitBrl, 100 - 32 - tax.sellerTaxBrl);
-    // exact accounting identity
     close(result.totalCostBrl + result.netProfitBrl, 100);
   });
 

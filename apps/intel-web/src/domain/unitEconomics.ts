@@ -827,9 +827,6 @@ function regimeBreakpoints(channel: SalesChannel, input: OrderEconomicsInput): n
   return uniqueSortedBreakpoints(remessaThreshold === null ? values : [...values, remessaThreshold]);
 }
 
-// Profit is piecewise-linear in price inside a regime segment, but Lucro Real adds interior kinks
-// (the PIS/COFINS goods-credit floor and the IRPJ/CSLL positive-profit threshold), so pure linear
-// extrapolation can miss. Bracket the target with a doubling scan, then bisect the monotone curve.
 function bisectProfitTarget(
   channel: SalesChannel,
   input: OrderEconomicsInput,
@@ -845,6 +842,29 @@ function bisectProfitTarget(
     else left = mid;
   }
   return (left + right) / 2;
+}
+
+function bracketProfitTarget(
+  channel: SalesChannel,
+  input: OrderEconomicsInput,
+  start: number,
+  hi: number,
+  initialStep: number,
+  targetProfit: number,
+): [number, number] | null {
+  let below = start;
+  let step = initialStep;
+  for (let i = 0; i < 60; i += 1) {
+    const next = hi === Number.POSITIVE_INFINITY ? below + step : Math.min(below + step, hi);
+    if (!(next > below)) return null;
+    const profitNext = profitAtPrice(channel, input, next);
+    if (profitNext === null) return null;
+    if (profitNext >= targetProfit) return [below, next];
+    if (next >= hi) return null;
+    below = next;
+    step *= 2;
+  }
+  return null;
 }
 
 function crossingInSegment(
@@ -877,23 +897,8 @@ function crossingInSegment(
     }
   }
 
-  let step = Math.max(1, Math.abs(below - lo), Math.abs(lo) * 0.01);
-  let probe: number | null = null;
-  for (let i = 0; i < 60; i += 1) {
-    const next = hi === Number.POSITIVE_INFINITY ? below + step : Math.min(below + step, hi);
-    if (!(next > below)) break;
-    const profitNext = profitAtPrice(channel, input, next);
-    if (profitNext === null) break;
-    if (profitNext >= targetProfit) {
-      probe = next;
-      break;
-    }
-    if (next >= hi) break;
-    below = next;
-    step *= 2;
-  }
-  if (probe === null) return null;
-  return bisectProfitTarget(channel, input, below, probe, targetProfit);
+  const bracket = bracketProfitTarget(channel, input, below, hi, Math.max(1, Math.abs(below - lo), Math.abs(lo) * 0.01), targetProfit);
+  return bracket === null ? null : bisectProfitTarget(channel, input, bracket[0], bracket[1], targetProfit);
 }
 
 function solvePriceForTargetProfit(

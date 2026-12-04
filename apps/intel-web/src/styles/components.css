@@ -2874,19 +2874,22 @@ html:has(dialog[open]) {
 
 .kit-card header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px 8px;
   min-height: 24px;
 }
 
 .kit-card h3 {
   font-size: 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .kit-card__warn {
   white-space: normal;
-  text-align: right;
+  text-align: left;
 }
 
 .kit-card__price {

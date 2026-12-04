@@ -583,7 +583,6 @@ function AdsFields({ state, set }: { state: SimState; set: Patch }) {
   );
 }
 
-// With a private overlay, the tenant's measured SKU costs stay available without the stale public category-price dropdown.
 function PrivatePrefill({ state, set, cnyBrl }: { state: SimState; set: Patch; cnyBrl: number | null }) {
   const { overlay } = useOverlay();
   const { params } = useLocation();
