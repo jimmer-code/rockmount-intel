@@ -9,9 +9,11 @@ import {
   normalizeCep,
   normalizeName,
   type ConnectorOutput,
+  type EntityAliasInput,
   type GeoCepInput,
   type GeoRegionInput,
   type MacroSeriesInput,
+  type MarketFactorInput,
   type MarketItemInput,
   type MarketSignalInput,
   type RunStatus,
@@ -61,6 +63,8 @@ export interface TableCounts {
   market_items: number;
   market_signals: number;
   fetch_runs: number;
+  entity_aliases: number;
+  market_factors: number;
 }
 
 export class MarketIntelStore {
@@ -402,6 +406,90 @@ export class MarketIntelStore {
     });
   }
 
+  upsertAliases(rows: EntityAliasInput[], nowMs = Date.now()): number {
+    if (!rows.length) return 0;
+    const stmt = this.db.prepare(
+      `INSERT INTO entity_aliases (
+         entity_type, alias_norm, entity_key, display_name, source, match_rule, confidence, updated_at, extra_json
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(entity_type, alias_norm, match_rule) DO UPDATE SET
+         entity_key = excluded.entity_key,
+         display_name = excluded.display_name,
+         source = excluded.source,
+         confidence = excluded.confidence,
+         updated_at = excluded.updated_at,
+         extra_json = excluded.extra_json`,
+    );
+    return this.withTx(() => {
+      let n = 0;
+      for (const r of rows) {
+        const aliasNorm = normalizeName(r.alias);
+        if (!aliasNorm || !r.entityKey || !r.displayName) continue;
+        stmt.run(
+          r.entityType,
+          aliasNorm,
+          r.entityKey.trim(),
+          r.displayName.trim(),
+          r.source ?? 'builtin',
+          r.matchRule,
+          r.confidence ?? 1.0,
+          nowMs,
+          toJson(r.extra),
+        );
+        n++;
+      }
+      return n;
+    });
+  }
+
+  upsertFactors(rows: MarketFactorInput[], defaultSnapshotDate: string, nowMs = Date.now()): number {
+    if (!rows.length) return 0;
+    const stmt = this.db.prepare(
+      `INSERT INTO market_factors (
+         entity_type, entity_key, entity_label, factor_name, snapshot_date,
+         raw_value, zscore, rank_pct, sample_size, direction, inputs_json, computed_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(entity_type, entity_key, factor_name, snapshot_date) DO UPDATE SET
+         entity_label = excluded.entity_label,
+         raw_value = excluded.raw_value,
+         zscore = excluded.zscore,
+         rank_pct = excluded.rank_pct,
+         sample_size = excluded.sample_size,
+         direction = excluded.direction,
+         inputs_json = excluded.inputs_json,
+         computed_at = excluded.computed_at`,
+    );
+    return this.withTx(() => {
+      let n = 0;
+      for (const r of rows) {
+        if (!r.entityKey || !r.entityLabel || !r.factorName || !Number.isFinite(r.rawValue)) continue;
+        stmt.run(
+          r.entityType,
+          r.entityKey.trim(),
+          r.entityLabel.trim(),
+          r.factorName.trim(),
+          r.snapshotDate ?? defaultSnapshotDate,
+          r.rawValue,
+          r.zscore !== undefined && r.zscore !== null && Number.isFinite(r.zscore) ? r.zscore : null,
+          r.rankPct !== undefined && r.rankPct !== null && Number.isFinite(r.rankPct) ? Math.max(0, Math.min(100, r.rankPct)) : null,
+          Math.max(0, Math.trunc(r.sampleSize ?? 1)),
+          r.direction ?? 1,
+          toJson(r.inputs),
+          nowMs,
+        );
+        n++;
+      }
+      return n;
+    });
+  }
+
+  replaceFactorsForDate(snapshotDate: string, rows: MarketFactorInput[], nowMs = Date.now()): number {
+    return this.withTx(() => {
+      this.db.prepare('DELETE FROM market_factors WHERE snapshot_date = ?').run(snapshotDate);
+      return this.upsertFactors(rows, snapshotDate, nowMs);
+    });
+  }
+
   applyOutput(out: ConnectorOutput, snapshotDate: string, nowMs = Date.now()): { fetched: number; upserted: number } {
     const fetched =
       (out.regions?.length ?? 0) +
@@ -454,6 +542,8 @@ export class MarketIntelStore {
       market_items: count('market_items'),
       market_signals: count('market_signals'),
       fetch_runs: count('fetch_runs'),
+      entity_aliases: count('entity_aliases'),
+      market_factors: count('market_factors'),
     };
   }
 

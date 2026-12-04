@@ -3,6 +3,7 @@
 import type { MarketIntelStore, TableCounts } from './db.ts';
 import {
   normalizeCep,
+  type FactorEntityType,
   type GeoLevel,
   type IncomeTier,
   type MarketItemType,
@@ -453,6 +454,176 @@ export function recentSignals(store: MarketIntelStore, opts: RecentSignalsOption
     )
     .all(...params))
     .map(mapMarketSignal);
+}
+
+
+export interface MarketFactorRow {
+  entityType: FactorEntityType;
+  entityKey: string;
+  entityLabel: string;
+  factorName: string;
+  snapshotDate: string;
+  rawValue: number;
+  zscore: number | null;
+  rankPct: number | null;
+  sampleSize: number;
+  direction: -1 | 1;
+  inputs: Record<string, unknown>;
+  computedAt: number;
+}
+
+export interface OpportunityBoardRow {
+  entityType: FactorEntityType;
+  entityKey: string;
+  entityLabel: string;
+  snapshotDate: string;
+  compositeScore: number;
+  zscore: number | null;
+  rankPct: number | null;
+  sampleSize: number;
+  inputs: Record<string, unknown>;
+  computedAt: number;
+}
+
+export interface TopFactorsOptions {
+  entityType?: FactorEntityType;
+  factorName?: string;
+  snapshotDate?: string;
+  limit?: number;
+}
+
+function factorDirection(v: unknown): -1 | 1 {
+  return v === -1 || v === '-1' ? -1 : 1;
+}
+
+function mapMarketFactor(row: Record<string, unknown>): MarketFactorRow {
+  return {
+    entityType: text(row['entity_type']) as FactorEntityType,
+    entityKey: text(row['entity_key']),
+    entityLabel: text(row['entity_label']),
+    factorName: text(row['factor_name']),
+    snapshotDate: text(row['snapshot_date']),
+    rawValue: numberValue(row['raw_value']),
+    zscore: nullableNumber(row['zscore']),
+    rankPct: nullableNumber(row['rank_pct']),
+    sampleSize: numberValue(row['sample_size']),
+    direction: factorDirection(row['direction']),
+    inputs: extraJson(row['inputs_json']),
+    computedAt: numberValue(row['computed_at']),
+  };
+}
+
+export function topFactors(store: MarketIntelStore, opts: TopFactorsOptions = {}): MarketFactorRow[] {
+  const clauses: string[] = [];
+  const params: Array<string | number> = [];
+  if (opts.entityType) {
+    clauses.push('entity_type = ?');
+    params.push(opts.entityType);
+  }
+  if (opts.factorName?.trim()) {
+    clauses.push('factor_name = ?');
+    params.push(opts.factorName.trim());
+  }
+  if (opts.snapshotDate?.trim()) {
+    clauses.push('snapshot_date = ?');
+    params.push(opts.snapshotDate.trim());
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const table = opts.snapshotDate?.trim() ? 'market_factors' : 'v_latest_factors';
+  const limit = boundedLimit(opts.limit, 50);
+  params.push(limit);
+  return rows(store.db
+    .prepare(
+      `SELECT
+         entity_type, entity_key, entity_label, factor_name, snapshot_date,
+         raw_value, zscore, rank_pct, sample_size, direction, inputs_json, computed_at
+       FROM ${table}
+       ${where}
+       ORDER BY snapshot_date DESC, COALESCE(rank_pct, -1) DESC, raw_value DESC, entity_key ASC
+       LIMIT ?`,
+    )
+    .all(...params))
+    .map(mapMarketFactor);
+}
+
+export function opportunityBoard(store: MarketIntelStore, limit?: number): OpportunityBoardRow[] {
+  const bounded = boundedLimit(limit, 50);
+  return rows(store.db
+    .prepare(
+      `SELECT
+         entity_type, entity_key, entity_label, snapshot_date, composite_score,
+         zscore, rank_pct, sample_size, inputs_json, computed_at
+       FROM v_latest_opportunity_board
+       ORDER BY composite_score DESC, entity_key ASC
+       LIMIT ?`,
+    )
+    .all(bounded))
+    .map(row => ({
+      entityType: text(row['entity_type']) as FactorEntityType,
+      entityKey: text(row['entity_key']),
+      entityLabel: text(row['entity_label']),
+      snapshotDate: text(row['snapshot_date']),
+      compositeScore: numberValue(row['composite_score']),
+      zscore: nullableNumber(row['zscore']),
+      rankPct: nullableNumber(row['rank_pct']),
+      sampleSize: numberValue(row['sample_size']),
+      inputs: extraJson(row['inputs_json']),
+      computedAt: numberValue(row['computed_at']),
+    }));
+}
+
+export function entityScorecard(
+  store: MarketIntelStore,
+  entityType: FactorEntityType,
+  entityKey: string,
+  snapshotDate?: string,
+): MarketFactorRow[] {
+  const key = entityKey.trim();
+  if (!key) throw new TypeError('entity_key_required');
+  const params: Array<string | number> = [entityType, key];
+  const clauses = ['entity_type = ?', 'entity_key = ?'];
+  if (snapshotDate?.trim()) {
+    clauses.push('snapshot_date = ?');
+    params.push(snapshotDate.trim());
+  }
+  const table = snapshotDate?.trim() ? 'market_factors' : 'v_latest_factors';
+  return rows(store.db
+    .prepare(
+      `SELECT
+         entity_type, entity_key, entity_label, factor_name, snapshot_date,
+         raw_value, zscore, rank_pct, sample_size, direction, inputs_json, computed_at
+       FROM ${table}
+       WHERE ${clauses.join(' AND ')}
+       ORDER BY factor_name ASC, snapshot_date DESC`,
+    )
+    .all(...params))
+    .map(mapMarketFactor);
+}
+
+export function factorHistory(
+  store: MarketIntelStore,
+  entityType: FactorEntityType,
+  entityKey: string,
+  factorName: string,
+  limit?: number,
+): MarketFactorRow[] {
+  const key = entityKey.trim();
+  const factor = factorName.trim();
+  if (!key) throw new TypeError('entity_key_required');
+  if (!factor) throw new TypeError('factor_name_required');
+  const bounded = boundedLimit(limit, 100);
+  return rows(store.db
+    .prepare(
+      `SELECT
+         entity_type, entity_key, entity_label, factor_name, snapshot_date,
+         raw_value, zscore, rank_pct, sample_size, direction, inputs_json, computed_at
+       FROM market_factors
+       WHERE entity_type = ? AND entity_key = ? AND factor_name = ?
+       ORDER BY snapshot_date DESC, computed_at DESC
+       LIMIT ?`,
+    )
+    .all(entityType, key, factor, bounded))
+    .map(mapMarketFactor);
 }
 
 export function healthReport(store: MarketIntelStore): HealthReport {

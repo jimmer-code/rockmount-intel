@@ -1,6 +1,8 @@
 // Orchestrator and standalone CLI for running market intelligence collectors into SQLite.
 // Usage:
 //   node packages/market-intel/runner.ts --db /tmp/market-intel.db [--sources ibge,bcb] [--limit 20]
+//   node packages/market-intel/runner.ts --db /tmp/market-intel.db --factors
+//   node packages/market-intel/runner.ts --db /tmp/market-intel.db --with-factors
 //   node packages/market-intel/runner.ts --db /tmp/market-intel.db --health
 //   node packages/market-intel/runner.ts --list
 import os from 'node:os';
@@ -8,6 +10,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { CONNECTORS, selectConnectors } from './connectors/index.ts';
 import { MarketIntelStore } from './db.ts';
+import { computeAndStoreFactors } from './factors.ts';
+import { opportunityBoard, topFactors, type MarketFactorRow, type OpportunityBoardRow } from './query.ts';
 import { FetchHttpClient } from './http.ts';
 import {
   saoPauloDate,
@@ -125,6 +129,35 @@ export async function runCollectors(
   return results;
 }
 
+
+export interface FactorHighlights {
+  topConcepts: OpportunityBoardRow[];
+  topStatesByAddressablePool: MarketFactorRow[];
+  topCreators: MarketFactorRow[];
+  topShops: MarketFactorRow[];
+}
+
+export function factorHighlights(store: MarketIntelStore): FactorHighlights {
+  return {
+    topConcepts: opportunityBoard(store, 10),
+    topStatesByAddressablePool: topFactors(store, {
+      entityType: 'region',
+      factorName: 'F_geo_addressable_pool',
+      limit: 5,
+    }),
+    topCreators: topFactors(store, {
+      entityType: 'creator',
+      factorName: 'F_creator_efficiency',
+      limit: 5,
+    }),
+    topShops: topFactors(store, {
+      entityType: 'shop',
+      factorName: 'F_shop_momentum',
+      limit: 5,
+    }),
+  };
+}
+
 export function defaultDbPath(env: NodeJS.ProcessEnv = process.env): string {
   if (env['RM_MARKET_INTEL_DB']) return env['RM_MARKET_INTEL_DB'];
   const opsDir = env['RM_OPS_STATE_DIR'] || path.join(os.homedir(), '.rockmount', 'ops');
@@ -180,8 +213,13 @@ async function main(): Promise<void> {
     const limit = typeof flags['limit'] === 'string' ? Number(flags['limit']) : undefined;
     const concurrency = typeof flags['concurrency'] === 'string' ? Number(flags['concurrency']) : undefined;
 
-    const runs = await runCollectors(store, { sources, keywords, ceps, limit, concurrency });
-    console.log(JSON.stringify({ dbPath, runs, counts: store.counts() }, null, 2));
+    const factorsOnly = Boolean(flags['factors']);
+    const withFactors = Boolean(flags['with-factors']);
+    const shouldCollect = withFactors || !factorsOnly;
+    const runs = shouldCollect ? await runCollectors(store, { sources, keywords, ceps, limit, concurrency }) : [];
+    const factorRun = factorsOnly || withFactors ? computeAndStoreFactors(store) : null;
+    const highlights = factorRun ? factorHighlights(store) : null;
+    console.log(JSON.stringify({ dbPath, runs, factorRun, factorHighlights: highlights, counts: store.counts() }, null, 2));
     if (runs.some(r => r.status === 'error')) process.exitCode = 1;
   } finally {
     store.close();

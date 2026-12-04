@@ -23,6 +23,10 @@
 | `market_signals` | 上升搜索词、病毒话题、广告 hook、价格异动等信号 |
 | `v_latest_market_items` | 每个 `(source, item_type, external_id)` 的最新快照 |
 | `v_source_health` | 每个来源最近一次运行的健康状态 |
+| `entity_aliases`（`002_factors.sql`） | 概念/品牌/创作者/店铺/地区别名与 NCM 前缀映射 |
+| `market_factors`（`002_factors.sql`） | 标准面板因子：实体 × 因子 × snapshot_date，含 raw/zscore/rank_pct |
+| `v_latest_factors` | 每个实体-因子的最新因子快照 |
+| `v_latest_opportunity_board` | 最新 `F_composite_opportunity` 概念机会榜 |
 
 ### 2. 运行采集 CLI
 
@@ -41,6 +45,12 @@ node packages/market-intel/runner.ts \
   --ceps '01310100,22041001' \
   --limit 20
 
+# 采集后立即计算因子
+node packages/market-intel/runner.ts --db /tmp/market-intel.db --limit 20 --with-factors
+
+# 不重新采集，只基于已有 SQLite 内容重算因子（幂等 upsert）
+node packages/market-intel/runner.ts --db /tmp/market-intel.db --factors
+
 # 查看行数与最近运行健康状态
 node packages/market-intel/runner.ts --db /tmp/market-intel.db --health
 ```
@@ -56,8 +66,12 @@ import {
   healthReport,
   latestMacroRates,
   lookupCepWithRegion,
+  entityScorecard,
+  factorHistory,
+  opportunityBoard,
   recentSignals,
   stateOverview,
+  topFactors,
   topMarketItems,
 } from './query.ts';
 
@@ -75,6 +89,10 @@ try {
   }));
   console.log(crossSourcePriceComparison(store, 'vitamina c'));
   console.log(recentSignals(store, { signalType: 'rising_query', sinceDate: '2026-12-01' }));
+  console.log(topFactors(store, { factorName: 'F_tiktok_velocity', entityType: 'concept', limit: 10 }));
+  console.log(opportunityBoard(store, 10));
+  console.log(entityScorecard(store, 'concept', 'skincare_serum'));
+  console.log(factorHistory(store, 'concept', 'skincare_serum', 'F_composite_opportunity'));
   console.log(healthReport(store));
 } finally {
   store.close();
@@ -82,6 +100,26 @@ try {
 ```
 
 这些函数全部是只读、强类型、参数化 SQL；`keyword` 中的 `%`、`_` 和反斜杠会按字面量转义，不会变成 LIKE 通配符。
+
+
+### 3.1 Phase 2 多因子引擎（`002_factors.sql`）
+
+`factors.ts` 在采集底座之上提供 9 个透明、确定性的内置因子。CLI 输出的 `factorHighlights` 会包含概念机会榜、前 5 个州、前 5 个创作者和前 5 个店铺；重复执行 `--factors` 只会更新同一 `(entity_type, entity_key, factor_name, snapshot_date)` 自然键，不会增加重复行。
+
+| 因子 | 实体 | 方向 | 口径摘要 |
+|---|---|---|---|
+| `F_tiktok_velocity` | concept | +1 | FastMoss 商品/视频信号：`log1p(totalEstUnits) + 0.5 * multiListCount + 0.15 * log1p(totalVideoViews)` |
+| `F_cross_platform_gap` | concept | +1 | TikTok 存在感/强度减去 Amazon BR、Buscapé、Mercado Livre、Shopee BR 的传统货架饱和度；正值表示 TikTok 势能领先货架饱和 |
+| `F_price_premium` | concept | +1 | `fastmossAvgPriceBrl / shelfBenchmarkAvgPriceBrl`；仅在 FastMoss 与 Amazon BR/Buscapé 至少一侧基准都有正价格时计算，`inputs` 附最新 BCB PTAX |
+| `F_import_supply_wave` | concept | +1 | `comex_import_usd_ncm_*` 月度 FOB 序列经 NCM 前缀映射后的 MoM 增长率 |
+| `F_anvisa_compliance_density` | concept | +1 | 匹配概念的 ANVISA 监管/注册条目数 |
+| `F_reclame_risk` | concept / brand | -1 | Reclame Aqui 投诉与主题风险；来源被阻断或没有记录时**不伪造 0 值因子** |
+| `F_geo_income_index` | region | +1 | 州内市镇人口加权月均收入（BRL），必要时回退州级行 |
+| `F_geo_addressable_pool` | region | +1 | `log10(totalPopulation * weightedAvgIncomeBrl)` |
+| `F_creator_efficiency` / `F_shop_momentum` | creator / shop | +1 | FastMoss `creator:*` / `shop:*` 信号：`log1p(volume) + 0.5 * log1p(score)` |
+| `F_composite_opportunity` | concept | +1 | 已出现因子 zscore 的透明加权平均：`0.35 velocity + 0.25 gap + 0.20 import + 0.10 premium + 0.10 anvisa - 0.15 reclame`；按实际存在因子的绝对权重和重新归一化，缺失来源不会按 0 分惩罚 |
+
+`resolveConcepts` 使用 `entity_aliases` 中的 `contains`/`exact`/`category`/`ncm_prefix` 规则做确定性概念识别；`normalizeCrossSection` 在每个 `(entity_type, factor_name, snapshot_date)` 截面内计算总体标准差 zscore 与 0..100 百分位，`direction = -1` 时低原始值得到更高百分位，单样本固定为 50。
 
 ### 4. 直接用 `sqlite3` 查询
 
@@ -148,6 +186,8 @@ Database directories/files use `0700`/`0600` permissions. Writes are idempotent 
 - `market_signals`: rising queries, hashtags, hooks, price moves and regulatory notes.
 - `v_latest_market_items`: latest snapshot per external item.
 - `v_source_health`: latest run per source.
+- `entity_aliases` / `market_factors` (`002_factors.sql`): concept aliases and the panel factor store.
+- `v_latest_factors` / `v_latest_opportunity_board`: latest factor rows and composite concept ranking.
 
 ### Collector CLI
 
@@ -155,6 +195,8 @@ Database directories/files use `0700`/`0600` permissions. Writes are idempotent 
 node packages/market-intel/runner.ts --list
 node packages/market-intel/runner.ts --db /tmp/market-intel.db --limit 20
 node packages/market-intel/runner.ts --db /tmp/market-intel.db --sources shopee_br --keywords 'skincare,fone bluetooth'
+node packages/market-intel/runner.ts --db /tmp/market-intel.db --with-factors
+node packages/market-intel/runner.ts --db /tmp/market-intel.db --factors
 node packages/market-intel/runner.ts --db /tmp/market-intel.db --health
 ```
 
@@ -171,8 +213,19 @@ Use [query.ts](./query.ts) for read-only analytical access:
 - `crossSourcePriceComparison(store, keyword)`
 - `recentSignals(store, opts)`
 - `healthReport(store)`
+- `topFactors(store, opts)`
+- `opportunityBoard(store, limit)`
+- `entityScorecard(store, entityType, entityKey, snapshotDate?)`
+- `factorHistory(store, entityType, entityKey, factorName, limit?)`
 
 All predicates are parameterized. LIKE wildcards in user supplied keywords are escaped as literals.
+
+
+### Factor engine
+
+`factors.ts` implements the Phase 2 quantitative layer on top of `002_factors.sql`. It seeds deterministic PT-BR/EN concept aliases (including NCM prefixes), computes source-honest factors, normalizes every `(entity_type, factor_name, snapshot_date)` cross-section, and upserts rows idempotently. Use `--with-factors` after collection or `--factors` to recompute from an existing database without network access.
+
+Built-ins: `F_tiktok_velocity`, `F_cross_platform_gap`, `F_price_premium`, `F_import_supply_wave`, `F_anvisa_compliance_density`, `F_reclame_risk`, `F_geo_income_index`, `F_geo_addressable_pool`, `F_creator_efficiency`, `F_shop_momentum`, plus the `F_composite_opportunity` weighted concept score. The composite divides by the sum of absolute weights for factors that are actually present, so a blocked or missing source is omitted rather than fabricated as a zero. `F_reclame_risk` uses `direction = -1`; lower risk receives a higher percentile.
 
 ### Direct SQLite
 

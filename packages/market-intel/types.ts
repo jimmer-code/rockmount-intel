@@ -26,6 +26,35 @@ export type MarketSignalType =
   | 'import_surge'
   | 'regulatory_note';
 
+export type AliasEntityType = 'concept' | 'brand' | 'creator' | 'shop' | 'region';
+export type AliasMatchRule = 'exact' | 'contains' | 'ncm_prefix' | 'category';
+export type FactorEntityType = 'concept' | 'product' | 'brand' | 'creator' | 'shop' | 'region';
+
+export interface EntityAliasInput {
+  entityType: AliasEntityType;
+  alias: string;
+  entityKey: string;
+  displayName: string;
+  source?: string;
+  matchRule: AliasMatchRule;
+  confidence?: number;
+  extra?: Record<string, unknown>;
+}
+
+export interface MarketFactorInput {
+  entityType: FactorEntityType;
+  entityKey: string;
+  entityLabel: string;
+  factorName: string;
+  snapshotDate?: string;
+  rawValue: number;
+  zscore?: number | null;
+  rankPct?: number | null;
+  sampleSize?: number;
+  direction?: -1 | 1;
+  inputs?: Record<string, unknown>;
+}
+
 export interface GeoRegionInput {
   ibgeCode: string;
   level: GeoLevel;
