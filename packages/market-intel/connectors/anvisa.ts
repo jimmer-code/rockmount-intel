@@ -57,14 +57,26 @@ function parseDelimitedLine(line: string, delimiter = ';'): string[] {
   return out;
 }
 
-// Node's fetch decodes every response as UTF-8; this dataset is ISO-8859-1, so accented letters
-// arrive as U+FFFD. Keep the readable ASCII remainder instead of storing replacement glyphs.
+function decodeCsvResponse(res: { text: string }): string {
+  const bytes = Reflect.get(res, 'bytes');
+  if (bytes instanceof Uint8Array) return new TextDecoder('iso-8859-1').decode(bytes);
+  return res.text;
+}
+
+// The dataset is ISO-8859-1. When the HTTP transport exposes raw bytes we decode them explicitly;
+// otherwise fall back to the response text and strip replacement glyphs rather than storing noise.
 function cleanText(raw: string | undefined): string {
   return (raw ?? '')
     .replace(/\uFFFD/g, '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 240);
+}
+
+function complianceBarrier(petitionType: string | null, registered: boolean): 'grau_2_register' | 'grau_1_notify' {
+  const normalized = normalizeName(petitionType ?? '');
+  if (registered || normalized.includes('registro')) return 'grau_2_register';
+  return 'grau_1_notify';
 }
 
 function isoDate(raw: string | undefined): string | null {
@@ -118,7 +130,7 @@ export const anvisaConnector: MarketConnector = {
       };
     }
 
-    const text = res.text;
+    const text = decodeCsvResponse(res);
     const lastNewline = text.lastIndexOf('\n');
     const completeText = lastNewline > 0 ? text.slice(0, lastNewline + 1) : text;
     const lines = completeText.split('\n').filter(line => line.trim().length > 0);
@@ -186,6 +198,10 @@ export const anvisaConnector: MarketConnector = {
 
       const registeredRaw = iRegistered >= 0 ? cleanText(fields[iRegistered]) : '';
       const productStatus = iProductStatus >= 0 ? cleanText(fields[iProductStatus]) : '';
+      const expiresAt = iExpires >= 0 ? isoDate(fields[iExpires]) : null;
+      const isExpired = expiresAt !== null && expiresAt < ctx.snapshotDate;
+      const registered = registeredRaw === '1';
+      const petitionType = iPetition >= 0 ? cleanText(fields[iPetition]) || null : null;
       items.push({
         source: 'anvisa',
         itemType: 'regulation',
@@ -194,15 +210,17 @@ export const anvisaConnector: MarketConnector = {
         category: 'cosmetica',
         brand: company || null,
         url: 'https://consultas.anvisa.gov.br/#/cosmeticos/',
-        statusLabel: registeredRaw === '1' ? 'registro_ativo' : `situacao_${productStatus || 'nao_informada'}`,
+        statusLabel: isExpired ? 'vencido' : registered ? 'registro_ativo' : `notificacao_${(productStatus || 'ativa').toLowerCase()}`,
         publishedAt: iUpdated >= 0 ? isoDate(fields[iUpdated]) : null,
         extra: {
           processNumber: processNumber || null,
           registrationNumber: registration || null,
           company: company || null,
-          expiresAt: iExpires >= 0 ? isoDate(fields[iExpires]) : null,
-          petitionType: iPetition >= 0 ? cleanText(fields[iPetition]) || null : null,
-          registered: registeredRaw === '1',
+          expiresAt,
+          isExpired,
+          complianceBarrier: complianceBarrier(petitionType, registered),
+          petitionType,
+          registered,
           dataset: 'TA_CONSULTA_COSMETICOS',
         },
       });

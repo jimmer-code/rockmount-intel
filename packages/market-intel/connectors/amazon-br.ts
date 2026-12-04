@@ -16,6 +16,12 @@ export const AMAZON_BR_CATEGORIES: readonly AmazonBestsellerCategory[] = [
   { key: 'beauty', label: 'Beleza' },
   { key: 'kitchen', label: 'Casa e Cozinha' },
   { key: 'electronics', label: 'Eletrônicos' },
+  { key: 'home', label: 'Casa' },
+  { key: 'hpc', label: 'Saúde e Cuidados Pessoais' },
+  { key: 'fashion', label: 'Moda' },
+  { key: 'sports', label: 'Esportes' },
+  { key: 'automotive', label: 'Automotivo' },
+  { key: 'toys', label: 'Brinquedos' },
 ];
 
 export interface AmazonProduct {
@@ -101,8 +107,13 @@ export const amazonBrConnector: MarketConnector = {
     let blockedReason: string | undefined;
     let blockedHttpStatus: number | undefined;
 
-    for (const category of AMAZON_BR_CATEGORIES) {
+    const baseQuota = Math.floor(ctx.limit / AMAZON_BR_CATEGORIES.length);
+    const quotaRemainder = ctx.limit % AMAZON_BR_CATEGORIES.length;
+
+    for (const [categoryIndex, category] of AMAZON_BR_CATEGORIES.entries()) {
       if (items.length >= ctx.limit) break;
+      const categoryQuota = baseQuota + (categoryIndex < quotaRemainder ? 1 : 0);
+      if (categoryQuota <= 0) continue;
       const url = `${ORIGIN}/gp/bestsellers/${category.key}`;
       const res = await ctx.http.getText(url, { headers: { accept: 'text/html,application/xhtml+xml' } });
       firstHttpStatus ??= res.status;
@@ -119,7 +130,7 @@ export const amazonBrConnector: MarketConnector = {
         continue;
       }
 
-      const remaining = ctx.limit - items.length;
+      const remaining = Math.min(categoryQuota, ctx.limit - items.length);
       const products = parseAmazonBestSellers(res.text, remaining);
       for (const [position, product] of products.entries()) {
         items.push({

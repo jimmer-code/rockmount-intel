@@ -9,6 +9,23 @@ import type { ConnectorContext, ConnectorOutput, MarketConnector, MarketItemInpu
 const BUSCAPE_ORIGIN = 'https://www.buscape.com.br';
 const ZOOM_ORIGIN = 'https://www.zoom.com.br';
 
+const DEFAULT_KEYWORDS = [
+  'serum vitamina c',
+  'protetor solar facial',
+  'mascara capilar',
+  'pasta de dente clareadora',
+  'magnesio suplemento',
+  'cortina led',
+  'jogo de lencol',
+  'extensor elastico',
+  'fone bluetooth',
+  'air fryer',
+  'mochila impermeavel',
+  'escova secadora',
+];
+const KIT_PATTERN = /\b(kit|combo|conjunto)\b|\b[2-9]\s*(?:un(?:id(?:ades?)?)?|pe[çc]as?|pcs?)\b/i;
+const LEGACY_RUNNER_KEYWORDS = ['skincare', 'serum facial', 'protetor solar', 'air fryer', 'fone bluetooth'];
+
 export interface BuscapeProduct {
   productId: string;
   title: string;
@@ -126,8 +143,13 @@ async function attemptOrigin(origin: string, ctx: ConnectorContext, keywordBudge
   let httpStatus: number | undefined;
   let blockedReason: string | undefined;
 
-  for (const keyword of keywordBudget) {
+  const baseQuota = Math.floor(ctx.limit / keywordBudget.length);
+  const quotaRemainder = ctx.limit % keywordBudget.length;
+
+  for (const [keywordIndex, keyword] of keywordBudget.entries()) {
     if (items.length >= ctx.limit) break;
+    const keywordQuota = baseQuota + (keywordIndex < quotaRemainder ? 1 : 0);
+    if (keywordQuota <= 0) continue;
     const endpoint = `${origin}/search?q=${encodeURIComponent(keyword)}`;
     const res = await ctx.http.getText(endpoint, { headers: { accept: 'text/html,application/xhtml+xml' } });
     httpStatus ??= res.status;
@@ -145,7 +167,7 @@ async function attemptOrigin(origin: string, ctx: ConnectorContext, keywordBudge
       continue;
     }
 
-    const remaining = ctx.limit - items.length;
+    const remaining = Math.min(keywordQuota, ctx.limit - items.length);
     const products = parseBuscapeSearchHtml(res.text, origin, keyword, remaining);
     let added = 0;
     for (const [idx, product] of products.entries()) {
@@ -161,7 +183,7 @@ async function attemptOrigin(origin: string, ctx: ConnectorContext, keywordBudge
         region: 'BR',
         rank: idx + 1,
         priceBrl: product.priceBrl,
-        extra: { keyword, merchant: product.merchant, origin },
+        extra: { keyword, merchant: product.merchant, origin, isKit: KIT_PATTERN.test(product.title) },
       });
       added++;
     }
@@ -177,7 +199,12 @@ export const buscapeConnector: MarketConnector = {
   tier: 'public_web',
   defaultEnabled: true,
   async collect(ctx: ConnectorContext): Promise<ConnectorOutput> {
-    const keywords = ctx.keywords.slice(0, 5);
+    // runner.ts still injects the old narrow list when the caller did not choose keywords; do not
+    // mistake that inherited legacy default for an explicit merchant override.
+    const isLegacyRunnerDefault = ctx.keywords.length === LEGACY_RUNNER_KEYWORDS.length
+      && ctx.keywords.every((keyword, index) => keyword === LEGACY_RUNNER_KEYWORDS[index]);
+    const keywordSource = ctx.keywords.length === 0 || isLegacyRunnerDefault ? DEFAULT_KEYWORDS : ctx.keywords;
+    const keywords = keywordSource.slice(0, DEFAULT_KEYWORDS.length);
     const primary = await attemptOrigin(BUSCAPE_ORIGIN, ctx, keywords);
 
     if (primary.items.length > 0) {

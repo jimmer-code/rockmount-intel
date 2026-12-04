@@ -1,0 +1,66 @@
+# Rockmount 巴西商业情报 — 静态站，公开访问
+# 安装：cp 到 /etc/caddy/rockmount-intel.caddy，主 Caddyfile 里 `import /etc/caddy/rockmount-intel.caddy`，然后 caddy validate + reload
+
+rockmount.lemonation.cloud {
+    root * /var/www/rockmount-intel
+    encode zstd gzip
+
+    header {
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        -Server
+    }
+
+    @healthz path /healthz
+    handle @healthz {
+        respond "ok" 200
+    }
+
+    # 指纹静态资源与历史版次：生成后不变，允许长缓存
+    @immutable path /assets/* /data/editions/*
+    header @immutable Cache-Control "public, max-age=31536000, immutable"
+
+    # 地理与参考慢变量：市镇紧凑索引、州消费力与税费物流基准可缓存一天
+    @geo_data path /data/geo-states.json /data/geo-municipalities.json /data/reference.json
+    header @geo_data Cache-Control "public, max-age=86400"
+
+    # 每日可变数据与 AI 索引：no-cache，保留 ETag/304 校验
+    @mutable_data path /data/manifest.json /data/briefing.json /data/macro.json /data/factors.json /data/catalog.json /data/health.json
+    header @mutable_data Cache-Control "no-cache"
+
+    @llms path /llms.txt
+    header @llms Cache-Control "no-cache"
+
+    @entry path / /index.html
+    header @entry Cache-Control "no-cache"
+
+    # 数据与指纹资源不做 SPA fallback，缺失时必须暴露真实 404
+    handle /data/* {
+        file_server {
+            precompressed zstd br gzip
+        }
+    }
+
+    handle /assets/* {
+        file_server {
+            precompressed zstd br gzip
+        }
+    }
+
+    handle {
+        header Cache-Control "no-cache"
+        try_files {path} /index.html
+        file_server {
+            precompressed zstd br gzip
+        }
+    }
+
+    log {
+        output file /var/log/caddy/rockmount-intel.access.log {
+            roll_size 10MiB
+            roll_keep 3
+        }
+        format json
+    }
+}

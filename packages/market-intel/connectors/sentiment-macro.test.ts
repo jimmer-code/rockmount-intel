@@ -18,6 +18,7 @@ interface FakeReply {
   status: number;
   text: string;
   headers?: Record<string, string>;
+  bytes?: Uint8Array;
 }
 
 interface FakeRoute {
@@ -37,13 +38,15 @@ class FakeHttp implements HttpClient {
     this.calls.push({ url, opts });
     const route = this.routes.find(r => r.match(url, opts));
     if (!route) throw new Error(`unrouted_request:${url}`);
-    return {
+    const response: HttpResponse = {
       url,
       status: route.reply.status,
       ok: route.reply.status >= 200 && route.reply.status < 300,
       headers: route.reply.headers ?? {},
       text: route.reply.text,
     };
+    if (route.reply.bytes) Reflect.set(response, 'bytes', route.reply.bytes);
+    return response;
   }
 
   async getText(url: string, opts: HttpRequestOptions = {}): Promise<HttpResponse> {
@@ -108,10 +111,16 @@ const COMEX_FIXTURE = JSON.stringify({
       { coNcm: '33049910', year: '2026', monthNumber: '09', ncm: 'Cremes de beleza', metricFOB: '1000000' },
       { coNcm: '33049990', year: '2026', monthNumber: '09', ncm: 'Outros cosméticos', metricFOB: '500000' },
       { coNcm: '85183000', year: '2026', monthNumber: '09', ncm: 'Fones de ouvido', metricFOB: '2000000' },
+      { coNcm: '61091000', year: '2026', monthNumber: '09', ncm: 'Camisetas de malha', metricFOB: '350000' },
       { coNcm: '33049910', year: '2026', monthNumber: '10', ncm: 'Cremes de beleza', metricFOB: '2000000' },
       { coNcm: '85183000', year: '2026', monthNumber: '10', ncm: 'Fones de ouvido', metricFOB: '1500000' },
+      { coNcm: '61091000', year: '2026', monthNumber: '10', ncm: 'Camisetas de malha', metricFOB: '700000' },
       { coNcm: '99999999', year: '2026', monthNumber: '10', ncm: 'Outros produtos', metricFOB: '3000000' },
       { coNcm: '12345678', year: '2026', monthNumber: '11', ncm: 'Sem valor', metricFOB: '0' },
+      { coNcm: '33049910', year: '2025', monthNumber: '10', ncm: 'Cremes de beleza', metricFOB: '800000' },
+      { coNcm: '85183000', year: '2025', monthNumber: '10', ncm: 'Fones de ouvido', metricFOB: '2500000' },
+      { coNcm: '61091000', year: '2025', monthNumber: '10', ncm: 'Camisetas de malha', metricFOB: '500000' },
+      { coNcm: '99999999', year: '2025', monthNumber: '10', ncm: 'Outros produtos', metricFOB: '2000000' },
     ],
   },
   success: true,
@@ -119,11 +128,15 @@ const COMEX_FIXTURE = JSON.stringify({
 
 const ANVISA_CSV = [
   'NU_PROCESSO;NO_PRODUTO;NU_CNPJ_EMPRESA;NO_RAZAO_SOCIAL_EMPRESA;DT_VENCIMENTO;ST_SITUACAO_PRODUTO;NU_REGISTRO;DS_TIPO_PETICAO;ST_REGISTRADO;DT_ATUALIZACAO',
-  '"25351256097201113";"PROTETOR SOLAR FACIAL FPS 50";"01218329000196";"BELCORP TRADING DO BRASIL LTDA.";"13/06/2030 00:00:00";"S";"255590029";"Registro";1;"02/12/2026 00:00:00"',
-  '"25351256106202310";"SERUM FACIAL VITAMINA C";"08110617000171";"WEPINK COSMETICOS LTDA.";"21/08/2033 00:00:00";"S";"247820014";"Registro";1;"02/12/2026 00:00:00"',
+  '"25351256097201113";"LOÇÃO PROTETOR SOLAR FÍSICO FPS 50";"01218329000196";"INDÚSTRIA DE COSMÉTICOS LTDA.";"13/06/2030 00:00:00";"S";"255590029";"Registro";1;"02/12/2026 00:00:00"',
+  '"25351256106202310";"SERUM FACIAL VITAMINA C";"08110617000171";"WEPINK COSMETICOS LTDA.";"21/08/2033 00:00:00";"S";"247820014";"Notificação";0;"02/12/2026 00:00:00"',
   '"25351256109201145";"SHAMPOO ANTICASPA 400ML";"08110617000171";"OUTRA EMPRESA LTDA.";"29/11/2030 00:00:00";"S";"255590023";"Registro";0;"01/12/2026 00:00:00"',
-  '"25351256109201146";"PROTETOR SOLAR CORPORAL FPS 30";"01218329000196";"BELCORP TRADING DO BRASIL LTDA.";"29/11/2030 00:00:00";"S";"255590024";"Registro";1;"01/12/2026 00:00:00"',
+  '"25351256109201146";"PROTETOR SOLAR BASTÃO FPS 30";"01218329000196";"INDÚSTRIA DE COSMÉTICOS LTDA.";"29/11/2020 00:00:00";"S";"255590024";"Registro";1;"01/12/2026 00:00:00"',
 ].join('\n') + '\n';
+
+function encodeLatin1(text: string): Uint8Array {
+  return Uint8Array.from([...text].map(ch => ch.charCodeAt(0) & 0xff));
+}
 
 function makeCtx(http: HttpClient, overrides: Partial<ConnectorContext> = {}): ConnectorContext {
   return {
@@ -222,12 +235,15 @@ describe('comex_stat connector', () => {
     const value = (key: string, period: string): number | undefined =>
       macro.find(m => m.seriesKey === key && m.period === period)?.value;
 
-    assert.equal(value('comex_import_usd_china_total', '2026-09'), 3_500_000);
-    assert.equal(value('comex_import_usd_china_total', '2026-10'), 6_500_000);
+    assert.equal(value('comex_import_usd_china_total', '2026-09'), 3_850_000);
+    assert.equal(value('comex_import_usd_china_total', '2026-10'), 7_200_000);
+    assert.equal(value('comex_import_usd_china_total', '2025-10'), 5_800_000);
     assert.equal(value('comex_import_usd_ncm_3304', '2026-09'), 1_500_000);
     assert.equal(value('comex_import_usd_ncm_3304', '2026-10'), 2_000_000);
     assert.equal(value('comex_import_usd_ncm_8518', '2026-09'), 2_000_000);
     assert.equal(value('comex_import_usd_ncm_8518', '2026-10'), 1_500_000);
+    assert.equal(value('comex_import_usd_ncm_6109', '2026-10'), 700_000);
+    assert.equal(value('comex_import_usd_ncm_6109', '2025-10'), 500_000);
     assert.equal(macro.filter(m => m.period === '2026-11').length, 0);
     assert.equal(macro.find(m => m.seriesKey === 'comex_import_usd_ncm_3304')?.unit, 'USD_FOB');
 
@@ -245,13 +261,25 @@ describe('comex_stat connector', () => {
         { from: '2026-09', to: '2026-09' },
         { from: '2026-10', to: '2026-10' },
         { from: '2026-11', to: '2026-11' },
+        { from: '2025-10', to: '2025-10' },
       ],
     );
 
     const signals = out.signals ?? [];
-    assert.ok(signals.some(s => s.signalType === 'import_surge' && s.signalKey.startsWith('comex_import_usd_ncm_3304')));
+    const ncm3304Signal = signals.find(s => s.signalType === 'import_surge' && s.signalKey.startsWith('comex_import_usd_ncm_3304'));
+    assert.ok(ncm3304Signal);
+    assert.equal(ncm3304Signal.extra?.['momPct'], 33.3);
+    assert.equal(ncm3304Signal.extra?.['yoyPct'], 150);
+    assert.equal(ncm3304Signal.extra?.['surgeBasis'], 'structural_growth_yoy_confirmed');
     assert.ok(signals.some(s => s.signalType === 'import_surge' && s.signalKey.startsWith('comex_import_usd_china_total')));
+    assert.ok(signals.some(s => s.signalType === 'import_surge' && s.signalKey.startsWith('comex_import_usd_ncm_6109')));
     assert.ok(!signals.some(s => s.signalKey.startsWith('comex_import_usd_ncm_8518')));
+
+    const ncm3304Oct = macro.find(m => m.seriesKey === 'comex_import_usd_ncm_3304' && m.period === '2026-10');
+    assert.equal(ncm3304Oct?.extra?.['momPct'], 33.3);
+    assert.equal(ncm3304Oct?.extra?.['yoyPct'], 150);
+    assert.equal((out.meta?.['ncmChapters'] as string[]).length, 21);
+    assert.ok((out.meta?.['ncmChapters'] as string[]).includes('8512'));
   });
 
   it('returns blocked on a 403 WAF response', async () => {
@@ -275,7 +303,8 @@ describe('anvisa connector', () => {
         match: url => url.includes('TA_CONSULTA_COSMETICOS.CSV'),
         reply: {
           status: 206,
-          text: ANVISA_CSV,
+          text: '',
+          bytes: encodeLatin1(ANVISA_CSV),
           headers: { 'content-range': 'bytes 0-2097151/231518998' },
         },
       },
@@ -291,13 +320,22 @@ describe('anvisa connector', () => {
     const first = items.find(i => i.externalId === 'anvisa:255590029');
     assert.ok(first);
     assert.equal(first.itemType, 'regulation');
-    assert.equal(first.title, 'PROTETOR SOLAR FACIAL FPS 50');
-    assert.equal(first.brand, 'BELCORP TRADING DO BRASIL LTDA.');
+    assert.equal(first.title, 'LOÇÃO PROTETOR SOLAR FÍSICO FPS 50');
+    assert.equal(first.brand, 'INDÚSTRIA DE COSMÉTICOS LTDA.');
     assert.equal(first.statusLabel, 'registro_ativo');
+    assert.equal(first.extra?.['isExpired'], false);
+    assert.equal(first.extra?.['complianceBarrier'], 'grau_2_register');
     assert.equal(first.publishedAt, '2026-12-02');
     assert.equal(first.extra?.['processNumber'], '25351256097201113');
     assert.equal(first.extra?.['registered'], true);
-    assert.ok(items.some(i => i.title === 'SERUM FACIAL VITAMINA C'));
+    const serum = items.find(i => i.title === 'SERUM FACIAL VITAMINA C');
+    assert.ok(serum);
+    assert.equal(serum.extra?.['complianceBarrier'], 'grau_1_notify');
+    const expired = items.find(i => i.title === 'PROTETOR SOLAR BASTÃO FPS 30');
+    assert.ok(expired);
+    assert.equal(expired.statusLabel, 'vencido');
+    assert.equal(expired.extra?.['isExpired'], true);
+    assert.equal(expired.extra?.['complianceBarrier'], 'grau_2_register');
     assert.ok(!items.some(i => i.title.startsWith('SHAMPOO')));
 
     assert.equal(http.calls[0]?.opts.headers?.['range'], `bytes=0-${524_288 - 1}`);
@@ -336,7 +374,7 @@ describe('sentiment + macro connectors end to end', () => {
       { match: url => url.includes('/company/shortname/'), reply: { status: 200, text: COMPANY_FIXTURE } },
       { match: url => url.includes('/companyComplains/'), reply: { status: 200, text: COMPLAINTS_FIXTURE } },
       { match: url => url.includes('api-comexstat.mdic.gov.br'), reply: { status: 200, text: COMEX_FIXTURE } },
-      { match: url => url.includes('TA_CONSULTA_COSMETICOS.CSV'), reply: { status: 206, text: ANVISA_CSV } },
+      { match: url => url.includes('TA_CONSULTA_COSMETICOS.CSV'), reply: { status: 206, text: '', bytes: encodeLatin1(ANVISA_CSV) } },
     ]);
     const store = new MarketIntelStore(':memory:');
     try {
@@ -359,7 +397,7 @@ describe('sentiment + macro connectors end to end', () => {
         ],
       );
       const counts = store.counts();
-      assert.equal(counts.macro_series, 6);
+      assert.equal(counts.macro_series, 12);
       assert.ok(counts.market_items >= 3);
       assert.ok(counts.market_signals >= 1);
 

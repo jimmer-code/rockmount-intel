@@ -156,7 +156,7 @@ function seedFactorStore(opts: { includeReclame?: boolean } = {}): MarketIntelSt
       externalId: 'anvisa-sunscreen-1',
       title: 'Protetor solar FPS 50',
       category: 'cosmetica',
-      extra: { registered: true },
+      extra: { registered: true, isExpired: true },
     },
     ...(includeReclame
       ? [
@@ -240,6 +240,21 @@ function seedFactorStore(opts: { includeReclame?: boolean } = {}): MarketIntelSt
       volume: 2_000,
       score: 100,
       extra: { kind: 'top_creator', rank: 2 },
+    },
+    {
+      source: 'fastmoss',
+      signalType: 'top_ad_hook',
+      signalKey: 'creator:c3',
+      title: 'Creator Without Metrics',
+      extra: { kind: 'top_creator', rank: 3 },
+    },
+    {
+      source: 'fastmoss',
+      signalType: 'top_ad_hook',
+      signalKey: 'creator:c4',
+      title: 'Creator Score Only',
+      score: 80,
+      extra: { kind: 'top_creator', rank: 4 },
     },
     {
       source: 'fastmoss',
@@ -363,6 +378,48 @@ describe('market-intel factor normalization and concept resolution', () => {
     );
   });
 
+  it('does not classify topical vitamin or collagen products as supplements', () => {
+    const serum = resolveConcepts(DEFAULT_CONCEPT_ALIASES, 'Sérum facial Vitamina C');
+    assert.ok(serum.some(r => r.entityKey === 'skincare_serum'));
+    assert.equal(serum.some(r => r.entityKey === 'supplements'), false);
+
+    const hairMask = resolveConcepts(DEFAULT_CONCEPT_ALIASES, 'Máscara capilar com colágeno hidrolisado');
+    assert.ok(hairMask.some(r => r.entityKey === 'hair_care'));
+    assert.equal(hairMask.some(r => r.entityKey === 'supplements'), false);
+
+    assert.ok(resolveConcepts(DEFAULT_CONCEPT_ALIASES, 'Magnésio suplemento em cápsulas').some(r => r.entityKey === 'supplements'));
+    assert.ok(resolveConcepts(DEFAULT_CONCEPT_ALIASES, 'Vitamina D3 em comprimidos').some(r => r.entityKey === 'supplements'));
+  });
+
+  it('resolves expanded cross-border concepts and every tracked NCM prefix', () => {
+    const textCases: Array<[string, string]> = [
+      ['Vestido regata conjunto feminino', 'womens_apparel'],
+      ['Palheta limpador parabrisa automotivo', 'auto_accessories'],
+      ['Extensor elastico faixa elastica', 'home_fitness'],
+      ['Mochila impermeavel feminina', 'bags_backpacks'],
+      ['Organizador porta escova copo termico', 'home_storage'],
+      ['Carregador turbo cabo usb power bank', 'mobile_accessories'],
+      ['Escova secadora chapinha modelador cachos', 'hair_appliances'],
+      ['Body splash perfume colonia', 'fragrance_body'],
+      ['Arminha de gel brinquedo infantil', 'toys_leisure'],
+    ];
+    for (const [text, expected] of textCases) {
+      assert.ok(resolveConcepts(DEFAULT_CONCEPT_ALIASES, text).some(r => r.entityKey === expected), `${expected} matches ${text}`);
+    }
+
+    const ncmCases: Array<[string, string]> = [
+      ['3304', 'skincare_serum'], ['3305', 'hair_care'], ['3306', 'oral_care'], ['3303', 'fragrance_body'],
+      ['2106', 'supplements'], ['8518', 'audio_earbuds'], ['8517', 'mobile_accessories'], ['8504', 'mobile_accessories'],
+      ['9102', 'mobile_accessories'], ['8516', 'hair_appliances'], ['8509', 'kitchen_appliance'], ['8510', 'hair_appliances'],
+      ['9405', 'home_lighting_decor'], ['6302', 'home_apparel'], ['3924', 'home_storage'], ['6109', 'womens_apparel'],
+      ['6204', 'womens_apparel'], ['4202', 'bags_backpacks'], ['9506', 'home_fitness'], ['9503', 'toys_leisure'],
+      ['8512', 'auto_accessories'],
+    ];
+    for (const [prefix, expected] of ncmCases) {
+      assert.ok(resolveConcepts(DEFAULT_CONCEPT_ALIASES, 'sem texto', `${prefix}0000`).some(r => r.entityKey === expected), `${prefix} maps to ${expected}`);
+    }
+  });
+
   it('seedDefaultAliases is idempotent in storage', () => {
     const store = new MarketIntelStore(':memory:');
     try {
@@ -436,7 +493,11 @@ describe('market-intel quantitative factor engine', () => {
 
       const anvisa = factorRow(store, 'concept', 'skincare_serum', 'F_anvisa_compliance_density');
       assert.equal(Number(anvisa['raw_value']), 2);
+      assert.equal(Number(anvisa['direction']), -1);
       assert.equal(inputsOf(anvisa)['activeRegistrationCount'], 1);
+      const expiredSunscreen = factorRow(store, 'concept', 'sunscreen', 'F_anvisa_compliance_density');
+      assert.equal(inputsOf(expiredSunscreen)['activeRegistrationCount'], 0);
+      assert.equal((inputsOf(expiredSunscreen)['statuses'] as Record<string, number>)['vencido'], 1);
 
       const conceptRisk = factorRow(store, 'concept', 'skincare_serum', 'F_reclame_risk');
       assert.equal(Number(conceptRisk['direction']), -1);
@@ -461,17 +522,26 @@ describe('market-intel quantitative factor engine', () => {
 
       const creator = factorRow(store, 'creator', 'creator:c1', 'F_creator_efficiency');
       assert.ok(Math.abs(Number(creator['raw_value']) - (Math.log1p(10_000) + 0.5 * Math.log1p(500))) < 1e-9);
+      const creatorMissing = store.db.prepare("SELECT COUNT(*) AS c FROM market_factors WHERE entity_type = 'creator' AND entity_key = 'creator:c3'").get() as { c: number };
+      assert.equal(creatorMissing.c, 0);
+      const scoreOnlyInputs = inputsOf(factorRow(store, 'creator', 'creator:c4', 'F_creator_efficiency'));
+      assert.equal(scoreOnlyInputs['signalBasis'], 'score_only');
+
       const shop = factorRow(store, 'shop', 'shop:s1', 'F_shop_momentum');
       assert.ok(Math.abs(Number(shop['raw_value']) - (Math.log1p(50_000) + 0.5 * Math.log1p(2_000))) < 1e-9);
 
       const composite = factorRow(store, 'concept', 'skincare_serum', 'F_composite_opportunity');
       const compositeInputs = inputsOf(composite);
-      assert.equal(compositeInputs['presentFactorCount'], 6);
-      assert.equal(compositeInputs['denominator'], 1.15);
+      assert.equal(compositeInputs['presentFactorCount'], 5);
+      assert.equal(compositeInputs['denominator'], 1.05);
+      assert.equal(compositeInputs['confidenceTier'], 'high');
+      assert.equal(compositeInputs['shrinkageFactor'], 1);
       assert.deepEqual(compositeInputs['missingFactors'], []);
       const breakdown = compositeInputs['breakdown'] as Record<string, Record<string, unknown>>;
       assert.equal(breakdown['F_tiktok_velocity']?.['present'], true);
       assert.equal(breakdown['F_reclame_risk']?.['weight'], -0.15);
+      assert.equal(breakdown['F_anvisa_compliance_density']?.['weight'], 0);
+      assert.equal(breakdown['F_anvisa_compliance_density']?.['informational'], true);
     } finally {
       store.close();
     }
@@ -491,7 +561,7 @@ describe('market-intel quantitative factor engine', () => {
       const composite = factorRow(store, 'concept', 'skincare_serum', 'F_composite_opportunity');
       const inputs = inputsOf(composite);
       assert.ok((inputs['missingFactors'] as string[]).includes('F_reclame_risk'));
-      assert.equal(inputs['denominator'], 1);
+      assert.equal(inputs['denominator'], 0.9);
       const breakdown = inputs['breakdown'] as Record<string, Record<string, unknown>>;
       assert.equal(breakdown['F_reclame_risk']?.['present'], false);
       assert.equal(breakdown['F_reclame_risk']?.['contribution'], 0);
@@ -576,6 +646,45 @@ describe('market-intel quantitative factor engine', () => {
       assert.ok((inputs['missingFactors'] as string[]).includes('F_anvisa_compliance_density'));
       const breakdown = inputs['breakdown'] as Record<string, Record<string, unknown>>;
       assert.equal(breakdown['F_anvisa_compliance_density']?.['present'], false);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('shrinks low-corroboration composites so one strong factor cannot leapfrog four corroborated factors', () => {
+    const store = new MarketIntelStore(':memory:');
+    try {
+      store.upsertMacroSeries([
+        { source: 'comex_stat', seriesKey: 'comex_import_usd_ncm_3304', period: '2026-09', value: 100, unit: 'USD_FOB' },
+        { source: 'comex_stat', seriesKey: 'comex_import_usd_ncm_3304', period: '2026-10', value: 150, unit: 'USD_FOB' },
+        { source: 'comex_stat', seriesKey: 'comex_import_usd_ncm_8509', period: '2026-09', value: 100, unit: 'USD_FOB' },
+        { source: 'comex_stat', seriesKey: 'comex_import_usd_ncm_8509', period: '2026-10', value: 110, unit: 'USD_FOB' },
+      ]);
+      store.upsertMarketItems([
+        { source: 'fastmoss', itemType: 'product', externalId: 'f-a', title: 'Serum niacinamida', priceBrl: 50, metricValue: 100, metricUnit: 'est_units', extra: { derivation: 'sale_rank' } },
+        { source: 'fastmoss', itemType: 'product', externalId: 'f-b', title: 'Pasta de dente clareadora', priceBrl: 20, metricValue: 100, metricUnit: 'est_units', extra: { derivation: 'sale_rank' } },
+        { source: 'fastmoss', itemType: 'product', externalId: 'f-c', title: 'Air fryer 5L', priceBrl: 280, metricValue: 100, metricUnit: 'est_units', extra: { derivation: 'sale_rank' } },
+        { source: 'amazon_br', itemType: 'product', externalId: 'a-a', title: 'Serum niacinamida', priceBrl: 60 },
+        { source: 'buscape', itemType: 'product', externalId: 'a-b', title: 'Serum niacinamida', priceBrl: 54 },
+        { source: 'amazon_br', itemType: 'product', externalId: 'c-a', title: 'Air fryer 5L', priceBrl: 350 },
+        { source: 'buscape', itemType: 'product', externalId: 'c-b', title: 'Air fryer 5L', priceBrl: 320 },
+        { source: 'reclame_aqui', itemType: 'complaint', externalId: 'ra-a', title: 'Marca A: serum com problema', category: 'serum', brand: 'Marca A' },
+        { source: 'reclame_aqui', itemType: 'complaint', externalId: 'ra-c1', title: 'Marca C: air fryer com problema', category: 'air fryer', brand: 'Marca C' },
+        { source: 'reclame_aqui', itemType: 'complaint', externalId: 'ra-c2', title: 'Marca C: air fryer queimado', category: 'air fryer', brand: 'Marca C' },
+        { source: 'reclame_aqui', itemType: 'complaint', externalId: 'ra-c3', title: 'Marca C: air fryer defeito', category: 'air fryer', brand: 'Marca C' },
+      ], SNAPSHOT, 1_000);
+
+      computeAndStoreFactors(store, { snapshotDate: SNAPSHOT, now: NOW });
+      const well = factorRow(store, 'concept', 'skincare_serum', 'F_composite_opportunity');
+      const sparse = factorRow(store, 'concept', 'sunscreen', 'F_composite_opportunity');
+      const wellInputs = inputsOf(well);
+      const sparseInputs = inputsOf(sparse);
+      assert.ok(Number(wellInputs['presentFactorCount']) >= 4);
+      assert.equal(wellInputs['confidenceTier'], 'high');
+      assert.equal(sparseInputs['presentFactorCount'], 1);
+      assert.equal(sparseInputs['confidenceTier'], 'low');
+      assert.ok(Math.abs(Number(sparseInputs['shrinkageFactor']) - (1 / 3)) < 1e-9);
+      assert.ok(Number(well['raw_value']) > Number(sparse['raw_value']));
     } finally {
       store.close();
     }

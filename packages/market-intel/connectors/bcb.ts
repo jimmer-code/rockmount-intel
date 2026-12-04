@@ -5,6 +5,7 @@
 import type { ConnectorContext, ConnectorOutput, MacroSeriesInput, HttpClient, MarketConnector } from '../types.ts';
 
 const SGS_URL = 'https://api.bcb.gov.br/dados/serie/bcdata.sgs';
+const FRANKFURTER_LATEST_URL = 'https://api.frankfurter.dev/v1/latest?base=USD&symbols=CNY,BRL';
 
 interface BcbSeries {
   code: number;
@@ -22,6 +23,11 @@ const BCB_SERIES: readonly BcbSeries[] = [
 interface BcbRow {
   data?: string;
   valor?: string;
+}
+
+interface FrankfurterLatest {
+  date?: unknown;
+  rates?: { CNY?: unknown; BRL?: unknown };
 }
 
 interface Fetched<T> {
@@ -67,7 +73,7 @@ export const bcbMacroConnector: MarketConnector = {
   defaultEnabled: true,
 
   async collect(ctx: ConnectorContext): Promise<ConnectorOutput> {
-    const count = Math.max(1, Math.min(200, ctx.limit));
+    const count = Math.max(1, Math.min(20, ctx.limit));
     const failures: string[] = [];
     const statuses: number[] = [];
     const seriesCounts: Record<string, number> = {};
@@ -79,6 +85,9 @@ export const bcbMacroConnector: MarketConnector = {
         result: await fetchJson<BcbRow[]>(ctx.http, `${SGS_URL}.${series.code}/dados/ultimos/${count}?formato=json`),
       })),
     );
+
+    const optionalFailures: string[] = [];
+    const cnyResult = await fetchJson<FrankfurterLatest>(ctx.http, FRANKFURTER_LATEST_URL);
 
     for (const { series, result } of results) {
       statuses.push(result.status);
@@ -109,7 +118,31 @@ export const bcbMacroConnector: MarketConnector = {
       if (added === 0) failures.push(`sgs_${series.code}:no_valid_rows`);
     }
 
-    const status: ConnectorOutput['status'] = macro.length === 0 ? 'blocked' : failures.length ? 'partial' : 'ok';
+    const cnyRate = cnyResult.data && typeof cnyResult.data === 'object'
+      ? parseValue(cnyResult.data.rates?.CNY)
+      : null;
+    const cnyDate = cnyResult.data && typeof cnyResult.data.date === 'string' ? cnyResult.data.date : null;
+    if (cnyRate !== null && cnyDate && /^\d{4}-\d{2}-\d{2}$/.test(cnyDate)) {
+      macro.push({
+        source: 'bcb_macro',
+        seriesKey: 'usd_cny',
+        period: cnyDate,
+        regionKey: 'BR',
+        value: cnyRate,
+        unit: 'CNY',
+        extra: {
+          provider: 'frankfurter_ecb',
+          base: 'USD',
+          brlRate: parseValue(cnyResult.data?.rates?.BRL),
+          name: 'USD/CNY cross rate (ECB reference data)',
+        },
+      });
+    } else {
+      optionalFailures.push(`usd_cny:${cnyResult.error ?? 'invalid_json'}`);
+    }
+
+    const coreMacroCount = macro.filter(row => row.seriesKey !== 'usd_cny').length;
+    const status: ConnectorOutput['status'] = coreMacroCount === 0 ? 'blocked' : failures.length ? 'partial' : 'ok';
     const httpStatus = statuses.find(statusCode => statusCode !== 0 && statusCode !== 200) ?? statuses.find(s => s === 200) ?? 0;
 
     return {
@@ -117,7 +150,7 @@ export const bcbMacroConnector: MarketConnector = {
       reason: failures.length ? `bcb_series_failed:${failures.join(',')}` : undefined,
       httpStatus: httpStatus || undefined,
       macro,
-      meta: { requestedPerSeries: count, seriesCounts, failures },
+      meta: { requestedPerSeries: count, seriesCounts, failures, optionalFailures },
     };
   },
 };

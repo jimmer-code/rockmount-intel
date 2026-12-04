@@ -3,7 +3,7 @@
 // Buscapé/Zoom product grid), including the CAPTCHA/WAF shapes that must degrade to status 'blocked'.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { amazonBrConnector, parseAmazonBestSellers, parseBrlPrice as parseAmazonPrice } from './amazon-br.ts';
+import { AMAZON_BR_CATEGORIES, amazonBrConnector, parseAmazonBestSellers, parseBrlPrice as parseAmazonPrice } from './amazon-br.ts';
 import { buscapeConnector, parseBuscapeSearchHtml, parseBrlPrice as parseBuscapePrice } from './buscape.ts';
 import { mercadoLivreConnector, parseMercadoLivreTrends } from './mercadolivre.ts';
 import type { ConnectorContext, HttpClient, HttpResponse } from '../types.ts';
@@ -159,6 +159,16 @@ const AMAZON_FIXTURE = `<html><body><div id="gridItemRoot" class="a-column"><div
 <div class="_cDEzb_p13n-sc-css-line-clamp-3_g3dy1">Argan Óleo Reparador 50ml</div></div></div>
 </body></html>`;
 
+function amazonAllCategoryRoutes(body = AMAZON_FIXTURE): Route[] {
+  return AMAZON_BR_CATEGORIES.map(category => ({ match: `/bestsellers/${category.key}`, body }));
+}
+
+function countBy<T>(values: T[], keyOf: (value: T) => string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const value of values) counts.set(keyOf(value), (counts.get(keyOf(value)) ?? 0) + 1);
+  return counts;
+}
+
 describe('amazonBrConnector', () => {
   it('parses ASIN, rank badge, entities, NBSP prices and canonical URLs', () => {
     const products = parseAmazonBestSellers(AMAZON_FIXTURE, 10);
@@ -180,22 +190,36 @@ describe('amazonBrConnector', () => {
     assert.equal(parseAmazonPrice('sem preço'), null);
   });
 
-  it('collects bestseller rows across categories and respects the limit', async () => {
-    const http = fakeClient([
-      { match: '/bestsellers/beauty', body: AMAZON_FIXTURE },
-      { match: '/bestsellers/kitchen', body: AMAZON_FIXTURE },
-      { match: '/bestsellers/electronics', body: AMAZON_FIXTURE },
-    ]);
-    const out = await amazonBrConnector.collect(ctxWith(http, { limit: 5 }));
+  it('spreads limit 10 evenly across all core Amazon BR categories', async () => {
+    const http = fakeClient(amazonAllCategoryRoutes());
+    const out = await amazonBrConnector.collect(ctxWith(http, { limit: 10 }));
     assert.equal(out.status, 'ok');
-    assert.equal(out.items?.length, 5);
+    assert.equal(out.items?.length, 10);
     assert.equal(out.httpStatus, 200);
     assert.equal(out.items?.[0]?.source, 'amazon_br');
     assert.equal(out.items?.[0]?.itemType, 'product');
     assert.equal(out.items?.[0]?.category, 'Beleza');
     assert.equal(out.items?.[0]?.priceBrl, 35.9);
-    // 3 rows from beauty + 2 from kitchen fill the budget; electronics is skipped.
-    assert.equal(out.meta?.['returned'], 5);
+
+    const counts = countBy(out.items ?? [], item => String(item.extra?.['categoryKey']));
+    assert.deepEqual([...counts.keys()].sort(), [...AMAZON_BR_CATEGORIES.map(c => c.key)].sort());
+    assert.equal(counts.get('beauty'), 2);
+    for (const key of ['kitchen', 'electronics', 'home', 'hpc', 'fashion', 'sports', 'automotive', 'toys']) {
+      assert.equal(counts.get(key), 1, `${key} receives one row`);
+    }
+  });
+
+  it('keeps limit 25 balanced instead of saturating the first category', async () => {
+    const http = fakeClient(amazonAllCategoryRoutes());
+    const out = await amazonBrConnector.collect(ctxWith(http, { limit: 25 }));
+    assert.equal(out.status, 'ok');
+    assert.equal(out.items?.length, 25);
+    const counts = countBy(out.items ?? [], item => String(item.extra?.['categoryKey']));
+    assert.equal(counts.size, 9);
+    const values = [...counts.values()];
+    assert.ok(Math.max(...values) - Math.min(...values) <= 1);
+    assert.equal(counts.get('beauty'), 3);
+    assert.equal(counts.get('toys'), 2);
   });
 
   it('returns blocked when every category shows the Amazon CAPTCHA page', async () => {
@@ -212,8 +236,8 @@ describe('amazonBrConnector', () => {
 
   it('returns partial when one category is degraded but others return rows', async () => {
     const http = fakeClient([
-      { match: '/bestsellers/beauty', body: AMAZON_FIXTURE },
       { match: '/bestsellers/kitchen', status: 503, body: 'Service Unavailable' },
+      ...AMAZON_BR_CATEGORIES.filter(category => category.key !== 'kitchen').map(category => ({ match: `/bestsellers/${category.key}`, body: AMAZON_FIXTURE })),
     ]);
     const out = await amazonBrConnector.collect(ctxWith(http, { limit: 6 }));
     assert.equal(out.status, 'partial');
@@ -238,6 +262,38 @@ const BUSCAPE_FIXTURE = `<html><body><div class="Hits_Wrapper__iA3rM" data-testi
 <h2 id="product-card-13993517::name" data-testid="product-card::name">Fritadeira Elétrica Sem óleo Oven Air Fryer Philco</h2>
 </a></article></div>
 </div></body></html>`;
+
+function buscapeFixtureFor(keyword: string, startId: number, count = 5): string {
+  const cards = Array.from({ length: count }, (_, index) => {
+    const id = startId + index;
+    const title = index === 0 ? `Kit 2 unidades ${keyword}` : `${keyword} produto ${index + 1}`;
+    return `<div class="Hits_ProductCard__Bonl_" id="${id}"><article data-testid="product-card">
+<a href="/oferta/${keyword.replace(/\s+/g, '-')}-${id}" data-testid="product-card::card">
+<div class="BestOfferMerchant_OrqProductCard_BestOfferMerchant__GByb1"><span>Via Loja ${index + 1}</span></div>
+<div data-testid="product-card::price"><strong>R$ ${100 + index},00</strong></div>
+<h2 id="product-card-${id}::name" data-testid="product-card::name">${title}</h2>
+</a></article></div>`;
+  });
+  return `<html><body><div class="Hits_Wrapper__iA3rM">${cards.join('\n')}</div></body></html>`;
+}
+
+function buscapeDynamicHttp(): HttpClient {
+  const respond = async (url: string): Promise<HttpResponse> => {
+    const keyword = new URL(url).searchParams.get('q') ?? 'sem palavra';
+    let hash = 0;
+    for (const ch of keyword) hash = (hash * 31 + ch.charCodeAt(0)) % 40_000;
+    return { url, status: 200, ok: true, headers: {}, text: buscapeFixtureFor(keyword, 100_000 + hash * 10) };
+  };
+  const client: HttpClient = {
+    async request(url: string) { return respond(url); },
+    async getText(url: string) { return respond(url); },
+    async getJson<T = unknown>(url: string) {
+      const res = await respond(url);
+      return { status: res.status, ok: false, data: null as T | null, text: res.text, headers: res.headers };
+    },
+  };
+  return client;
+}
 
 describe('buscapeConnector', () => {
   it('parses product id, title, price, merchant, category and absolute URL', () => {
@@ -271,6 +327,60 @@ describe('buscapeConnector', () => {
     assert.equal(out.items?.[0]?.priceBrl, 519);
     assert.equal(out.items?.[0]?.extra?.['merchant'], 'Magazine Luiza');
     assert.equal(out.meta?.['fallbackUsed'], null);
+  });
+
+  it('spreads the default multi-vertical keywords evenly and tags kits', async () => {
+    const out = await buscapeConnector.collect(ctxWith(buscapeDynamicHttp(), {
+      limit: 25,
+      keywords: ['skincare', 'serum facial', 'protetor solar', 'air fryer', 'fone bluetooth'],
+    }));
+    assert.equal(out.status, 'ok');
+    assert.equal(out.items?.length, 25);
+    const counts = countBy(out.items ?? [], item => String(item.extra?.['keyword']));
+    const expectedKeywords = [
+      'serum vitamina c',
+      'protetor solar facial',
+      'mascara capilar',
+      'pasta de dente clareadora',
+      'magnesio suplemento',
+      'cortina led',
+      'jogo de lencol',
+      'extensor elastico',
+      'fone bluetooth',
+      'air fryer',
+      'mochila impermeavel',
+      'escova secadora',
+    ];
+    assert.deepEqual([...counts.keys()].sort(), expectedKeywords.sort());
+    const values = [...counts.values()];
+    assert.ok(Math.max(...values) - Math.min(...values) <= 1);
+    assert.equal(counts.get('serum vitamina c'), 3);
+    assert.equal(counts.get('escova secadora'), 2);
+
+    assert.equal((out.items ?? []).find(item => item.extra?.['keyword'] === 'air fryer')?.extra?.['isKit'], true);
+    assert.equal((out.items ?? []).find(item => item.extra?.['keyword'] === 'mochila impermeavel')?.extra?.['isKit'], true);
+  });
+
+  it('honors an explicit keyword override with a per-keyword quota', async () => {
+    const out = await buscapeConnector.collect(ctxWith(buscapeDynamicHttp(), { limit: 6, keywords: ['air fryer', 'serum facial'] }));
+    assert.equal(out.status, 'ok');
+    assert.equal(out.items?.length, 6);
+    const counts = countBy(out.items ?? [], item => String(item.extra?.['keyword']));
+    assert.equal(counts.get('air fryer'), 3);
+    assert.equal(counts.get('serum facial'), 3);
+  });
+
+  it('marks multi-packs but not single items as kits', async () => {
+    const html = buscapeFixtureFor('agua termica', 910000, 2)
+      .replace('agua termica produto 2', 'Garrafa térmica individual 750ml');
+    const products = parseBuscapeSearchHtml(html, 'https://www.buscape.com.br', 'agua termica', 2);
+    const out = await buscapeConnector.collect(ctxWith(fakeClient([{ match: 'buscape.com.br/search', body: html }]), {
+      limit: 2,
+      keywords: ['agua termica'],
+    }));
+    assert.equal(products.length, 2);
+    assert.equal(out.items?.[0]?.extra?.['isKit'], true);
+    assert.equal(out.items?.[1]?.extra?.['isKit'], false);
   });
 
   it('falls back to Zoom when Buscapé is WAF-gated', async () => {

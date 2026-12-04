@@ -22,8 +22,8 @@ const POPULATION_VARIABLE = '93';
 const INCOME_TABLE = '10295';
 const INCOME_VARIABLE = '13431';
 // Censo 2022 average nominal monthly household income per capita, in BRL.
-// Tiers are a documented heuristic against the 2022 minimum wage (R$ 1,212).
-const MIN_WAGE_2022_BRL = 1212;
+// Calibrated to the empirical 2022 census distribution: Brazil's richest municipalities cluster
+// around R$ 2.8k–R$ 4.3k per capita/month, so a minimum-wage multiple would make tier A empty.
 
 interface IbgeRegion {
   id: number | string;
@@ -93,10 +93,10 @@ function sidraMap(rows: unknown): Map<string, number> {
 }
 
 function incomeTierFor(avgIncomeBrl: number): IncomeTier {
-  if (avgIncomeBrl >= MIN_WAGE_2022_BRL * 4) return 'A';
-  if (avgIncomeBrl >= MIN_WAGE_2022_BRL * 2) return 'B';
-  if (avgIncomeBrl >= MIN_WAGE_2022_BRL) return 'C';
-  if (avgIncomeBrl >= MIN_WAGE_2022_BRL * 0.5) return 'D';
+  if (avgIncomeBrl >= 2800) return 'A';
+  if (avgIncomeBrl >= 2000) return 'B';
+  if (avgIncomeBrl >= 1400) return 'C';
+  if (avgIncomeBrl >= 900) return 'D';
   return 'E';
 }
 
@@ -245,7 +245,7 @@ export const ibgeConnector: MarketConnector = {
         municipalities: municipalities.length,
         populationRows: population.size,
         incomeRows: income.size,
-        incomeTierRule: 'brl_per_capita_month_vs_2022_min_wage',
+        incomeTierRule: 'brl_per_capita_month_2022_census_empirical_A2800_B2000_C1400_D900',
         failures,
       },
     };

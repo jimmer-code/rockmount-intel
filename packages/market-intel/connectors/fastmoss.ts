@@ -291,14 +291,44 @@ function firstArray(value: unknown): Record<string, unknown>[] {
   return [];
 }
 
+function parseLocalizedNumber(text: string, compact: boolean): number | null {
+  let cleaned = text.trim().replace(/\s/g, '');
+  if (!cleaned) return null;
+  const lastComma = cleaned.lastIndexOf(',');
+  const lastDot = cleaned.lastIndexOf('.');
+  if (lastComma !== -1 && lastDot !== -1) {
+    if (lastComma > lastDot) cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+    else cleaned = cleaned.replace(/,/g, '');
+  } else if (lastComma !== -1) {
+    const decimals = cleaned.length - lastComma - 1;
+    cleaned = compact || (decimals > 0 && decimals < 3) ? cleaned.replace(',', '.') : cleaned.replace(/,/g, '');
+  } else if (lastDot !== -1) {
+    const decimals = cleaned.length - lastDot - 1;
+    if (!compact && decimals === 3) cleaned = cleaned.replace(/\./g, '');
+  }
+  const parsed = Number(cleaned);
+  return cleaned && Number.isFinite(parsed) ? parsed : null;
+}
+
+function parseCompactNumber(value: string): number | null {
+  const match = value.trim().match(/^(-?[\d.,]+)\s*(milh(?:ões|oes|ão|ao)?|mi|mil|k|m)?\s*$/i);
+  if (!match) return null;
+  const numeric = parseLocalizedNumber(match[1] ?? '', !!match[2]);
+  if (numeric === null) return null;
+  const suffix = (match[2] ?? '').toLowerCase();
+  if (/^(milh(?:ões|oes|ão|ao)?|mi)$/.test(suffix)) return numeric * 1_000_000;
+  if (suffix === 'mil' || suffix === 'k') return numeric * 1_000;
+  if (suffix === 'm') return numeric * 1_000_000;
+  return numeric;
+}
+
 function numberValue(row: Record<string, unknown>, keys: string[]): number | null {
   for (const key of keys) {
     const value = row[key];
     if (typeof value === 'number' && Number.isFinite(value)) return value;
     if (typeof value === 'string') {
-      const cleaned = value.replace(/[,$\s]/g, '');
-      const parsed = Number(cleaned);
-      if (cleaned && Number.isFinite(parsed)) return parsed;
+      const parsed = parseCompactNumber(value);
+      if (parsed !== null) return parsed;
     }
   }
   return null;
@@ -499,7 +529,12 @@ function mapVideoProduct(row: Record<string, unknown>, index: number, snapshotDa
 
 function mapVideoSignal(row: Record<string, unknown>, index: number, snapshotDate: string): MarketSignalInput | null {
   const id = stringValue(row, ['video_id', 'videoId', 'aweme_id', 'id']) ?? `video-${index + 1}`;
-  const title = stringValue(row, ['video_desc', 'title', 'desc', 'description', 'video_title']) ?? `FastMoss Brazil rising video ${index + 1}`;
+  const productInfo = isRecord(row['product_info']) ? row['product_info'] : null;
+  const fallbackProductTitle = productInfo ? stringValue(productInfo, ['title', 'product_name', 'name']) : null;
+  const title =
+    stringValue(row, ['video_desc', 'title', 'desc', 'description', 'video_title'])
+    ?? fallbackProductTitle
+    ?? `TikTok 视频 #${id.slice(-6)}`;
   const plays = numberValue(row, ['play_count', 'play_count_show', 'plays', 'view_count']);
   const likes = numberValue(row, ['digg_count', 'like_count', 'digg_count_show']);
   const urlId = stringValue(row, ['video_id', 'aweme_id', 'id']);
@@ -529,8 +564,10 @@ function mapVideoSignal(row: Record<string, unknown>, index: number, snapshotDat
 function mapCreatorSignal(row: Record<string, unknown>, index: number, snapshotDate: string): MarketSignalInput | null {
   const id = stringValue(row, ['author_id', 'creator_id', 'uid', 'id']) ?? `creator-${index + 1}`;
   const title = stringValue(row, ['nickname', 'author_name', 'name', 'title']) ?? `FastMoss Brazil creator ${index + 1}`;
-  const sales = numberValue(row, ['last_sold_count', 'sold_count', 'sale_count', 'd28_sold_count']);
+  const sales = numberValue(row, ['last_sold_count', 'last_sold_count_show', 'sold_count', 'sold_count_show', 'sale_count', 'd28_sold_count']);
   const followers = numberValue(row, ['follower_count', 'follower_count_show', 'fans_count']);
+  const uniqueId = stringValue(row, ['unique_id', 'uniqueId']);
+  const handle = uniqueId ? (uniqueId.startsWith('@') ? uniqueId : `@${uniqueId}`) : null;
   return {
     source: 'fastmoss',
     signalType: 'top_ad_hook',
@@ -539,17 +576,19 @@ function mapCreatorSignal(row: Record<string, unknown>, index: number, snapshotD
     title,
     category: categoryValue(row),
     region: REGION,
-    score: numberValue(row, ['score', 'gmv', 'sale_amount', 'd28_sale_amount']),
-    volume: sales ?? followers,
+    score: numberValue(row, ['score', 'gmv', 'sale_amount', 'sale_amount_show', 'd28_sale_amount', 'd28_sale_amount_show']),
+    volume: sales,
     url: `${BASE_URL}/pt/influencer/detail/${encodeURIComponent(id)}`,
     summary: 'FastMoss Brazil commerce creator ranking entry',
     extra: {
       kind: 'top_creator',
       rank: index + 1,
+      followers,
+      handle,
       followerCountShow: stringValue(row, ['follower_count_show']),
       soldCountShow: stringValue(row, ['last_sold_count_show', 'sold_count_show']),
       saleAmountShow: stringValue(row, ['sale_amount_show', 'd28_sale_amount_show']),
-      uniqueId: stringValue(row, ['unique_id', 'uniqueId']),
+      uniqueId,
     },
   };
 }

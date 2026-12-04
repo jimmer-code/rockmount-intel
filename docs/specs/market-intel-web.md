@@ -1,5 +1,5 @@
 ---
-status: ready
+status: done
 owner: engineering
 updated: 2026-12-04
 summary: Rockmount 巴西商业情报公网看板（rockmount.lemonation.cloud）四层架构、静态快照契约、事实闸门与前后端实施规格

@@ -152,6 +152,7 @@ export interface HttpResponse {
   ok: boolean;
   headers: Record<string, string>;
   text: string;
+  bytes?: Uint8Array;
 }
 
 export interface HttpClient {

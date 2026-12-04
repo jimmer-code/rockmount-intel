@@ -121,7 +121,7 @@ describe('fastmoss connector', () => {
       if (pathname === '/api/ecommerce/rank') {
         return response(url, 200, {
           code: 200,
-          data: { list: [{ author_id: 'FM-C-1', nickname: 'Creator Fixture', last_sold_count: 900, follower_count: 120000 }] },
+          data: { list: [{ author_id: 'FM-C-1', nickname: 'Creator Fixture', last_sold_count: 900, follower_count: 120000, unique_id: 'creatorfixture' }] },
         });
       }
       if (pathname === '/api/author/search' || pathname === '/api/shop/v3/shopList') {
@@ -153,6 +153,11 @@ describe('fastmoss connector', () => {
     assert.equal(out.signals?.length, 3);
     assert.deepEqual(out.signals?.map(s => s.signalKey).sort(), ['creator:FM-C-1', 'shop:FM-S-1', 'video:FM-V-1']);
     assert.equal(out.signals?.every(s => s.signalType === 'top_ad_hook'), true);
+    const creator = out.signals?.find(s => s.signalKey === 'creator:FM-C-1');
+    assert.equal(creator?.volume, 900);
+    assert.equal(creator?.extra?.['followers'], 120000);
+    assert.equal(creator?.extra?.['uniqueId'], 'creatorfixture');
+    assert.equal(creator?.extra?.['handle'], '@creatorfixture');
 
     const login = seen.find(r => new URL(r.url).pathname === '/api/user/login');
     assert.ok(login);
@@ -241,5 +246,44 @@ describe('fastmoss connector', () => {
     assert.equal(out.items?.length, 1);
     assert.equal(out.items?.[0]?.priceBrl, 29.9);
     assert.equal(out.signals?.length, 0);
+  });
+
+  it('keeps creator volume null when sales are missing and preserves followers plus handle separately', async () => {
+    clearFastmossEnv();
+    process.env['FASTMOSS_COOKIE'] = 'fd_tk=unit-test-cookie';
+    process.env['RM_FASTMOSS_ENV'] = path.join(os.tmpdir(), 'definitely-missing-fastmoss.env');
+    const http = mockHttp(url => {
+      const pathname = new URL(url).pathname;
+      if (pathname === '/api/ecommerce/rank') {
+        return response(url, 200, {
+          code: 200,
+          data: {
+            list: [
+              { author_id: 'FM-C-NO-SALES', nickname: 'No Sales Creator', follower_count: 642100, unique_id: '@nosalescreator' },
+              { author_id: 'FM-C-COMPACT', nickname: 'Compact Creator', follower_count_show: '642,1 mil', unique_id: 'compactcreator' },
+              { author_id: 'FM-C-MILLION', nickname: 'Million Creator', follower_count_show: '1,2 mi', unique_id: 'millioncreator' },
+            ],
+          },
+        });
+      }
+      return response(url, 200, { code: 200, data: { list: [] } });
+    });
+
+    const out = await fastmossConnector.collect(ctx(http));
+    assert.equal(out.status, 'ok');
+    const noSales = out.signals?.find(s => s.signalKey === 'creator:FM-C-NO-SALES');
+    assert.equal(noSales?.volume, null);
+    assert.equal(noSales?.extra?.['followers'], 642100);
+    assert.equal(noSales?.extra?.['uniqueId'], '@nosalescreator');
+    assert.equal(noSales?.extra?.['handle'], '@nosalescreator');
+
+    const compact = out.signals?.find(s => s.signalKey === 'creator:FM-C-COMPACT');
+    assert.equal(compact?.volume, null);
+    assert.equal(compact?.extra?.['followers'], 642100);
+    assert.notEqual(compact?.extra?.['followers'], 642100000);
+    assert.equal(compact?.extra?.['handle'], '@compactcreator');
+
+    const million = out.signals?.find(s => s.signalKey === 'creator:FM-C-MILLION');
+    assert.equal(million?.extra?.['followers'], 1200000);
   });
 });

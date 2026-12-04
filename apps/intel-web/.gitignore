@@ -1,0 +1,8 @@
+node_modules
+dist/
+# Local snapshot mounts for development; production data ships via deploy/intel-web/publish.sh
+public/data/
+public/llms.txt
+
+# The repo root ignores every data/ directory (runtime data); this one is source code.
+!src/data/

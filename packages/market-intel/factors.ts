@@ -85,8 +85,16 @@ export const DEFAULT_CONCEPT_ALIASES: readonly EntityAliasInput[] = [
   { entityType: 'concept', alias: 'magnesio', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
   { entityType: 'concept', alias: 'fibras', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
   { entityType: 'concept', alias: 'creatina', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
-  { entityType: 'concept', alias: 'colageno', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
-  { entityType: 'concept', alias: 'vitamina', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'colageno hidrolisado', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'colageno tipo', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'multivitaminico', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'vitamina d3', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'vitamina b12', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'coenzima q10', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'omega 3', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'melatonina', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'capsula', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'comprimido', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
   { entityType: 'concept', alias: 'suplemento', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
   { entityType: 'concept', alias: 'supplement', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
   { entityType: 'concept', alias: 'whey', entityKey: 'supplements', displayName: 'Suplementos', matchRule: 'contains' },
@@ -114,6 +122,7 @@ export const DEFAULT_CONCEPT_ALIASES: readonly EntityAliasInput[] = [
   { entityType: 'concept', alias: 'toalha', entityKey: 'home_apparel', displayName: 'Casa e vestuário', matchRule: 'contains' },
   { entityType: 'concept', alias: 'cama mesa e banho', entityKey: 'home_apparel', displayName: 'Casa e vestuário', matchRule: 'category' },
   { entityType: 'concept', alias: 'roupas', entityKey: 'home_apparel', displayName: 'Casa e vestuário', matchRule: 'category' },
+  { entityType: 'concept', alias: '6302', entityKey: 'home_apparel', displayName: 'Casa e vestuário', matchRule: 'ncm_prefix' },
 
   // Lighting / home decor
   { entityType: 'concept', alias: 'cortina led', entityKey: 'home_lighting_decor', displayName: 'Iluminação e decoração', matchRule: 'contains' },
@@ -123,6 +132,7 @@ export const DEFAULT_CONCEPT_ALIASES: readonly EntityAliasInput[] = [
   { entityType: 'concept', alias: 'ventilador de teto', entityKey: 'home_lighting_decor', displayName: 'Iluminação e decoração', matchRule: 'contains' },
   { entityType: 'concept', alias: 'lampada', entityKey: 'home_lighting_decor', displayName: 'Iluminação e decoração', matchRule: 'contains' },
   { entityType: 'concept', alias: 'lampadas', entityKey: 'home_lighting_decor', displayName: 'Iluminação e decoração', matchRule: 'contains' },
+  { entityType: 'concept', alias: '9405', entityKey: 'home_lighting_decor', displayName: 'Iluminação e decoração', matchRule: 'ncm_prefix' },
   { entityType: 'concept', alias: 'iluminacao', entityKey: 'home_lighting_decor', displayName: 'Iluminação e decoração', matchRule: 'category' },
   { entityType: 'concept', alias: 'decoracao', entityKey: 'home_lighting_decor', displayName: 'Iluminação e decoração', matchRule: 'category' },
 
@@ -135,6 +145,7 @@ export const DEFAULT_CONCEPT_ALIASES: readonly EntityAliasInput[] = [
   { entityType: 'concept', alias: 'casa e cozinha', entityKey: 'kitchen_appliance', displayName: 'Eletroportáteis de cozinha', matchRule: 'category' },
   { entityType: 'concept', alias: 'eletrodomesticos', entityKey: 'kitchen_appliance', displayName: 'Eletroportáteis de cozinha', matchRule: 'category' },
   { entityType: 'concept', alias: 'kitchen', entityKey: 'kitchen_appliance', displayName: 'Eletroportáteis de cozinha', matchRule: 'category' },
+  { entityType: 'concept', alias: '8509', entityKey: 'kitchen_appliance', displayName: 'Eletroportáteis de cozinha', matchRule: 'ncm_prefix' },
 
   // Audio / earbuds
   { entityType: 'concept', alias: 'fone', entityKey: 'audio_earbuds', displayName: 'Áudio e fones', matchRule: 'contains' },
@@ -148,6 +159,79 @@ export const DEFAULT_CONCEPT_ALIASES: readonly EntityAliasInput[] = [
   { entityType: 'concept', alias: 'eletronicos', entityKey: 'audio_earbuds', displayName: 'Áudio e fones', matchRule: 'category' },
   { entityType: 'concept', alias: 'electronics', entityKey: 'audio_earbuds', displayName: 'Áudio e fones', matchRule: 'category' },
   { entityType: 'concept', alias: '8518', entityKey: 'audio_earbuds', displayName: 'Áudio e fones', matchRule: 'ncm_prefix' },
+
+  // Women's apparel
+  { entityType: 'concept', alias: 'vestido', entityKey: 'womens_apparel', displayName: 'Moda feminina', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'regata', entityKey: 'womens_apparel', displayName: 'Moda feminina', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'blusa', entityKey: 'womens_apparel', displayName: 'Moda feminina', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'conjunto feminino', entityKey: 'womens_apparel', displayName: 'Moda feminina', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'calca legging', entityKey: 'womens_apparel', displayName: 'Moda feminina', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'roupa feminina', entityKey: 'womens_apparel', displayName: 'Moda feminina', matchRule: 'contains' },
+  { entityType: 'concept', alias: '6109', entityKey: 'womens_apparel', displayName: 'Moda feminina', matchRule: 'ncm_prefix' },
+  { entityType: 'concept', alias: '6204', entityKey: 'womens_apparel', displayName: 'Moda feminina', matchRule: 'ncm_prefix' },
+
+  // Automotive accessories
+  { entityType: 'concept', alias: 'palheta', entityKey: 'auto_accessories', displayName: 'Acessórios automotivos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'limpador parabrisa', entityKey: 'auto_accessories', displayName: 'Acessórios automotivos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'farol automotivo', entityKey: 'auto_accessories', displayName: 'Acessórios automotivos', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'som automotivo', entityKey: 'auto_accessories', displayName: 'Acessórios automotivos', matchRule: 'contains' },
+  { entityType: 'concept', alias: '8512', entityKey: 'auto_accessories', displayName: 'Acessórios automotivos', matchRule: 'ncm_prefix' },
+
+  // Home fitness
+  { entityType: 'concept', alias: 'extensor elastico', entityKey: 'home_fitness', displayName: 'Fitness em casa', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'faixa elastica', entityKey: 'home_fitness', displayName: 'Fitness em casa', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'haltere', entityKey: 'home_fitness', displayName: 'Fitness em casa', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'corda pular', entityKey: 'home_fitness', displayName: 'Fitness em casa', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'tapete yoga', entityKey: 'home_fitness', displayName: 'Fitness em casa', matchRule: 'contains' },
+  { entityType: 'concept', alias: '9506', entityKey: 'home_fitness', displayName: 'Fitness em casa', matchRule: 'ncm_prefix' },
+
+  // Bags and backpacks
+  { entityType: 'concept', alias: 'mochila', entityKey: 'bags_backpacks', displayName: 'Bolsas e mochilas', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'bolsa feminina', entityKey: 'bags_backpacks', displayName: 'Bolsas e mochilas', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'necessaire', entityKey: 'bags_backpacks', displayName: 'Bolsas e mochilas', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'mala viagem', entityKey: 'bags_backpacks', displayName: 'Bolsas e mochilas', matchRule: 'contains' },
+  { entityType: 'concept', alias: '4202', entityKey: 'bags_backpacks', displayName: 'Bolsas e mochilas', matchRule: 'ncm_prefix' },
+
+  // Home storage and drinkware
+  { entityType: 'concept', alias: 'organizador', entityKey: 'home_storage', displayName: 'Organização e utilidades domésticas', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'suporte escova', entityKey: 'home_storage', displayName: 'Organização e utilidades domésticas', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'porta escova', entityKey: 'home_storage', displayName: 'Organização e utilidades domésticas', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'garrafa termica', entityKey: 'home_storage', displayName: 'Organização e utilidades domésticas', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'copo termico', entityKey: 'home_storage', displayName: 'Organização e utilidades domésticas', matchRule: 'contains' },
+  { entityType: 'concept', alias: '3924', entityKey: 'home_storage', displayName: 'Organização e utilidades domésticas', matchRule: 'ncm_prefix' },
+
+  // Mobile accessories
+  { entityType: 'concept', alias: 'carregador turbo', entityKey: 'mobile_accessories', displayName: 'Acessórios mobile', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'cabo usb', entityKey: 'mobile_accessories', displayName: 'Acessórios mobile', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'power bank', entityKey: 'mobile_accessories', displayName: 'Acessórios mobile', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'smartwatch', entityKey: 'mobile_accessories', displayName: 'Acessórios mobile', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'relogio inteligente', entityKey: 'mobile_accessories', displayName: 'Acessórios mobile', matchRule: 'contains' },
+  { entityType: 'concept', alias: '8517', entityKey: 'mobile_accessories', displayName: 'Acessórios mobile', matchRule: 'ncm_prefix' },
+  { entityType: 'concept', alias: '8504', entityKey: 'mobile_accessories', displayName: 'Acessórios mobile', matchRule: 'ncm_prefix' },
+  { entityType: 'concept', alias: '9102', entityKey: 'mobile_accessories', displayName: 'Acessórios mobile', matchRule: 'ncm_prefix' },
+
+  // Hair and personal-care appliances
+  { entityType: 'concept', alias: 'escova secadora', entityKey: 'hair_appliances', displayName: 'Aparelhos de beleza e cabelo', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'chapinha', entityKey: 'hair_appliances', displayName: 'Aparelhos de beleza e cabelo', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'modelador cachos', entityKey: 'hair_appliances', displayName: 'Aparelhos de beleza e cabelo', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'barbeador eletrico', entityKey: 'hair_appliances', displayName: 'Aparelhos de beleza e cabelo', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'depilador', entityKey: 'hair_appliances', displayName: 'Aparelhos de beleza e cabelo', matchRule: 'contains' },
+  { entityType: 'concept', alias: '8516', entityKey: 'hair_appliances', displayName: 'Aparelhos de beleza e cabelo', matchRule: 'ncm_prefix' },
+  { entityType: 'concept', alias: '8510', entityKey: 'hair_appliances', displayName: 'Aparelhos de beleza e cabelo', matchRule: 'ncm_prefix' },
+
+  // Fragrance and body care
+  { entityType: 'concept', alias: 'body splash', entityKey: 'fragrance_body', displayName: 'Perfumaria e body splash', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'perfume', entityKey: 'fragrance_body', displayName: 'Perfumaria e body splash', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'colonia', entityKey: 'fragrance_body', displayName: 'Perfumaria e body splash', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'desodorante', entityKey: 'fragrance_body', displayName: 'Perfumaria e body splash', matchRule: 'contains' },
+  { entityType: 'concept', alias: '3303', entityKey: 'fragrance_body', displayName: 'Perfumaria e body splash', matchRule: 'ncm_prefix' },
+
+  // Toys and leisure
+  { entityType: 'concept', alias: 'arminha de gel', entityKey: 'toys_leisure', displayName: 'Brinquedos e lazer', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'brinquedo', entityKey: 'toys_leisure', displayName: 'Brinquedos e lazer', matchRule: 'contains' },
+  { entityType: 'concept', alias: 'boia infantil', entityKey: 'toys_leisure', displayName: 'Brinquedos e lazer', matchRule: 'contains' },
+  { entityType: 'concept', alias: '9503', entityKey: 'toys_leisure', displayName: 'Brinquedos e lazer', matchRule: 'ncm_prefix' },
+
 ];
 
 const COMPOSITE_WEIGHTS = {
@@ -155,7 +239,7 @@ const COMPOSITE_WEIGHTS = {
   F_cross_platform_gap: 0.25,
   F_import_supply_wave: 0.2,
   F_price_premium: 0.1,
-  F_anvisa_compliance_density: 0.1,
+  F_anvisa_compliance_density: 0,
   F_reclame_risk: -0.15,
 } as const;
 
@@ -244,6 +328,11 @@ export function resolveConcepts(
       const prefix = needle.replace(/\D/g, '');
       matched = Boolean(prefix && normalizedNcm && normalizedNcm.startsWith(prefix));
     }
+    if (matched && alias.entityKey === 'supplements') {
+      const topicalContext = /\b(serum|creme|protetor|mascara|cabelo|shampoo|condicionador|sabonete|hidratante|facial|labial|olhos)\b/.test(normalizedText);
+      const supplementFormContext = /\b(suplemento|capsula|comprimido|em po|sache|oral|tablete|goma)\b/.test(normalizedText);
+      if (topicalContext && !supplementFormContext) matched = false;
+    }
     if (!matched || seen.has(alias.entityKey)) continue;
     seen.add(alias.entityKey);
     out.push({ entityKey: alias.entityKey, displayName: alias.displayName });
@@ -316,6 +405,7 @@ interface CanonicalItem {
   priceBrl: number | null;
   metricValue: number | null;
   metricUnit: string | null;
+  statusLabel: string | null;
   extra: Record<string, unknown>;
 }
 
@@ -447,7 +537,7 @@ function loadLatestItems(store: MarketIntelStore): CanonicalItem[] {
   return rows(store.db
     .prepare(
       `SELECT source, item_type, external_id, snapshot_date, title, category, brand,
-              price_brl, metric_value, metric_unit, extra_json
+              price_brl, metric_value, metric_unit, status_label, extra_json
        FROM v_latest_market_items`,
     )
     .all())
@@ -462,6 +552,7 @@ function loadLatestItems(store: MarketIntelStore): CanonicalItem[] {
       priceBrl: numberOrNull(row['price_brl']),
       metricValue: numberOrNull(row['metric_value']),
       metricUnit: nullableText(row['metric_unit']),
+      statusLabel: nullableText(row['status_label']),
       extra: jsonObject(row['extra_json']),
     }));
 }
@@ -644,6 +735,15 @@ function ncmSeries(macroRows: CanonicalMacro[]): Map<string, Map<string, number>
   return out;
 }
 
+
+function shiftMonthKey(period: string, deltaMonths: number): string {
+  const [yearRaw, monthRaw] = period.split('-');
+  const year = Number(yearRaw);
+  const month = Number(monthRaw);
+  if (!Number.isInteger(year) || !Number.isInteger(month)) return period;
+  return new Date(Date.UTC(year, month - 1 + deltaMonths, 1)).toISOString().slice(0, 7);
+}
+
 function brandIdentity(
   brand: string | null,
   extra: Record<string, unknown>,
@@ -728,10 +828,13 @@ export function computeAndStoreFactors(
       }
       if (item.source === 'anvisa' && item.itemType === 'regulation') {
         aggregate.anvisaItemCount += 1;
-        if (item.extra['registered'] === true) aggregate.anvisaActiveCount += 1;
-        const status = typeof item.extra['registered'] === 'boolean'
-          ? (item.extra['registered'] ? 'registered' : 'not_registered')
-          : 'unknown';
+        const isExpired = item.extra['isExpired'] === true || item.statusLabel === 'vencido';
+        if (item.extra['registered'] === true && !isExpired) aggregate.anvisaActiveCount += 1;
+        const status = isExpired
+          ? 'vencido'
+          : typeof item.extra['registered'] === 'boolean'
+            ? (item.extra['registered'] ? 'registered' : 'not_registered')
+            : 'unknown';
         aggregate.anvisaStatuses.set(status, (aggregate.anvisaStatuses.get(status) ?? 0) + 1);
       }
       if (item.source === 'reclame_aqui' && item.itemType === 'complaint') {
@@ -822,7 +925,10 @@ export function computeAndStoreFactors(
       const tiktokPresence = aggregate.fastmossItemCount + 0.5 * aggregate.videoSignalCount + aggregate.derivations.size;
       const tiktokIntensity = Math.log1p(tiktokPresence) + 0.1 * Math.log1p(aggregate.totalVideoViews);
       const shelfObservationCount = aggregate.shelfItemCount + 0.5 * aggregate.shelfSignalCount;
-      const shelfSaturation = aggregate.shelfSources.size + Math.log1p(shelfObservationCount);
+      const shelfCoverageKnown = aggregate.shelfSources.size > 0;
+      const shelfSmoothingApplied = shelfObservationCount === 0;
+      const smoothedShelfObservationCount = shelfObservationCount + (shelfSmoothingApplied ? 0.5 : 0);
+      const shelfSaturation = aggregate.shelfSources.size + Math.log1p(smoothedShelfObservationCount);
       addFactor(baseFactors, {
         entityType: 'concept',
         entityKey: aggregate.entityKey,
@@ -841,6 +947,9 @@ export function computeAndStoreFactors(
           shelfSignalCount: aggregate.shelfSignalCount,
           shelfSignalVolume: round6(aggregate.shelfSignalVolume),
           shelfSources: [...aggregate.shelfSources].sort(),
+          shelfCoverageKnown,
+          shelfSmoothingApplied,
+          shelfSmoothingUnits: shelfSmoothingApplied ? 0.5 : 0,
           sourceBreakdown: sourceBreakdown(aggregate.shelfBySource),
         },
       });
@@ -881,6 +990,7 @@ export function computeAndStoreFactors(
         factorName: 'F_anvisa_compliance_density',
         snapshotDate,
         rawValue: aggregate.anvisaItemCount,
+        direction: -1,
         sampleSize: aggregate.anvisaItemCount,
         inputs: {
           formula: 'count(anvisa regulation items matching concept)',
@@ -940,8 +1050,8 @@ export function computeAndStoreFactors(
     }
     const periods = [...periodTotals.keys()].sort();
     const latestPeriod = periods.at(-1);
-    const previousPeriod = periods.at(-2);
-    if (!latestPeriod || !previousPeriod) continue;
+    const previousPeriod = latestPeriod ? shiftMonthKey(latestPeriod, -1) : undefined;
+    if (!latestPeriod || !previousPeriod || !periodTotals.has(previousPeriod)) continue;
     const latestValue = periodTotals.get(latestPeriod) ?? 0;
     const previousValue = periodTotals.get(previousPeriod) ?? 0;
     if (previousValue <= 0) continue;
@@ -1102,8 +1212,12 @@ export function computeAndStoreFactors(
         ? 'shop'
         : null;
     if (!entityType) continue;
+    const hasVolume = typeof signal.volume === 'number' && Number.isFinite(signal.volume);
+    const hasScore = typeof signal.score === 'number' && Number.isFinite(signal.score);
+    if (!hasVolume && !hasScore) continue;
     const volume = nonNegative(signal.volume);
     const score = nonNegative(signal.score);
+    const signalBasis = hasVolume ? (hasScore ? 'volume_and_score' : 'volume_only') : 'score_only';
     addFactor(baseFactors, {
       entityType,
       entityKey: signal.signalKey,
@@ -1113,11 +1227,12 @@ export function computeAndStoreFactors(
       rawValue: Math.log1p(volume) + 0.5 * Math.log1p(score),
       sampleSize: 1,
       inputs: {
-        formula: 'log1p(volume) + 0.5 * log1p(score)',
+        formula: 'log1p(volume) + 0.5 * log1p(score); rows with neither volume nor score are omitted',
+        signalBasis,
         signalKey: signal.signalKey,
         signalSnapshotDate: signal.snapshotDate,
-        volume: round6(volume),
-        score: round6(score),
+        volume: hasVolume ? round6(volume) : null,
+        score: hasScore ? round6(score) : null,
         rank: numberOrNull(signal.extra['rank']),
         kind: nullableText(signal.extra['kind']),
       },
@@ -1155,9 +1270,10 @@ export function computeAndStoreFactors(
         const contribution = weight * zscore;
         numerator += contribution;
         denominator += Math.abs(weight);
-        presentCount += 1;
+        if (weight !== 0) presentCount += 1;
         breakdown[factorName] = {
           present: true,
+          informational: weight === 0,
           weight,
           zscore,
           contribution: round6(contribution),
@@ -1166,25 +1282,29 @@ export function computeAndStoreFactors(
         };
       } else {
         missingFactors.push(factorName);
-        breakdown[factorName] = { present: false, weight, zscore: null, contribution: 0 };
+        breakdown[factorName] = { present: false, informational: weight === 0, weight, zscore: null, contribution: 0 };
       }
     }
-    if (denominator <= 0) continue;
+    if (denominator <= 0 || presentCount <= 0) continue;
+    const confidenceTier = presentCount >= 3 ? 'high' : 'low';
+    const shrinkageFactor = Math.min(1, presentCount / 3);
     compositeFactors.push({
       entityType: 'concept',
       entityKey,
       entityLabel,
       factorName: 'F_composite_opportunity',
       snapshotDate,
-      rawValue: numerator / denominator,
+      rawValue: (numerator / denominator) * shrinkageFactor,
       sampleSize: presentCount,
       direction: 1,
       inputs: {
-        formula: 'sum(weight_i * zscore_i) / sum(abs(weight_i) for present factors)',
+        formula: '(sum(weight_i * zscore_i) / sum(abs(weight_i) for present factors)) * min(1, presentFactorCount / 3)',
         weights: { ...COMPOSITE_WEIGHTS },
         numerator: round6(numerator),
         denominator: round6(denominator),
         presentFactorCount: presentCount,
+        confidenceTier,
+        shrinkageFactor,
         missingFactors,
         breakdown,
       },

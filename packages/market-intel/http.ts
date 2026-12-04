@@ -79,7 +79,8 @@ export class FetchHttpClient implements HttpClient {
           redirect: 'follow',
           signal: controller.signal,
         });
-        const text = await res.text();
+        const bytes = new Uint8Array(await res.arrayBuffer());
+        const text = new TextDecoder('utf-8').decode(bytes);
         const resHeaders = headerRecord(res.headers);
         const shouldRetry =
           attempt < maxRetries &&
@@ -92,7 +93,7 @@ export class FetchHttpClient implements HttpClient {
           await sleep(base + jitter);
           continue;
         }
-        return { url: res.url || url, status: res.status, ok: res.ok, headers: resHeaders, text };
+        return { url: res.url || url, status: res.status, ok: res.ok, headers: resHeaders, text, bytes };
       } catch (e) {
         lastErr = e;
         if (attempt < maxRetries && method === 'GET') {

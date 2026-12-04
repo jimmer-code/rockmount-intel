@@ -134,7 +134,7 @@ const incomeStates = [
 
 const incomeMunicipalities = [
   sidraHeader,
-  { NC: '6', D1C: '3550308', D1N: 'São Paulo - SP', V: '2500.10' },
+  { NC: '6', D1C: '3550308', D1N: 'São Paulo - SP', V: '4299.91' },
   { NC: '6', D1C: '3509502', D1N: 'Campinas - SP', V: '1900.00' },
   { NC: '6', D1C: '3304557', D1N: 'Rio de Janeiro - RJ', V: '2100.00' },
 ];
@@ -210,6 +210,12 @@ function bcbRoutes(): MockRoute[] {
         ],
       },
     },
+    {
+      match: 'api.frankfurter.dev/v1/latest',
+      response: {
+        body: { amount: 1, base: 'USD', date: '2026-12-03', rates: { CNY: 7.09, BRL: 5.6065 } },
+      },
+    },
   ];
 }
 
@@ -229,7 +235,7 @@ describe('IBGE official connector', () => {
     assert.equal(stateSp?.name, 'São Paulo');
     assert.equal(stateSp?.population, 44411238);
     assert.equal(stateSp?.avgIncomeBrl, 2000.5);
-    assert.equal(stateSp?.incomeTier, 'C');
+    assert.equal(stateSp?.incomeTier, 'B');
     assert.equal(stateSp?.parentCode, '3');
 
     const citySp = out.regions?.find(region => region.ibgeCode === '3550308');
@@ -238,7 +244,9 @@ describe('IBGE official connector', () => {
     assert.equal(citySp?.name, 'São Paulo');
     assert.equal(citySp?.parentCode, '35');
     assert.equal(citySp?.population, 11451999);
-    assert.equal(citySp?.incomeTier, 'B');
+    assert.equal(citySp?.incomeTier, 'A');
+    assert.equal(out.regions?.find(region => region.ibgeCode === '3509502')?.incomeTier, 'C');
+    assert.equal(out.regions?.find(region => region.ibgeCode === '3304557')?.incomeTier, 'B');
     assert.equal(citySp?.extra?.['referenceYear'], 2022);
   });
 
@@ -328,12 +336,12 @@ describe('BrasilAPI CEP connector', () => {
 });
 
 describe('BCB macro connector', () => {
-  it('maps SGS dd/mm/yyyy dates into ISO periods for all three series', async () => {
+  it('maps SGS dd/mm/yyyy dates into ISO periods and adds optional usd_cny', async () => {
     const http = new MockHttpClient(bcbRoutes());
     const out = await bcbMacroConnector.collect(context(http));
 
     assert.equal(out.status, 'ok');
-    assert.equal(out.macro?.length, 6);
+    assert.equal(out.macro?.length, 7);
     const usd = out.macro?.find(row => row.seriesKey === 'usd_brl_ptax_sell' && row.period === '2026-12-03');
     assert.equal(usd?.value, 5.6065);
     assert.equal(usd?.unit, 'BRL');
@@ -348,6 +356,22 @@ describe('BCB macro connector', () => {
     const ipca = out.macro?.find(row => row.seriesKey === 'ipca_monthly' && row.period === '2026-10-01');
     assert.equal(ipca?.value, 0.14);
     assert.equal(ipca?.unit, '% a.m.');
+
+    const cny = out.macro?.find(row => row.seriesKey === 'usd_cny');
+    assert.equal(cny?.period, '2026-12-03');
+    assert.equal(cny?.value, 7.09);
+    assert.equal(cny?.unit, 'CNY');
+    assert.equal(cny?.extra?.['provider'], 'frankfurter_ecb');
+  });
+
+  it('caps each SGS request at the API maximum of 20 rows even when the caller asks for more', async () => {
+    const http = new MockHttpClient(bcbRoutes());
+    const out = await bcbMacroConnector.collect({ ...context(http), limit: 25 });
+
+    assert.equal(out.status, 'ok');
+    assert.equal(http.calls.length, 4);
+    assert.ok(http.calls.filter(url => url.includes('bcdata.sgs')).every(url => url.includes('/dados/ultimos/20?')));
+    assert.equal(out.meta?.['requestedPerSeries'], 20);
   });
 
   it('keeps other series when one SGS series fails', async () => {
@@ -358,9 +382,22 @@ describe('BCB macro connector', () => {
     const out = await bcbMacroConnector.collect(context(http));
 
     assert.equal(out.status, 'partial');
-    assert.equal(out.macro?.length, 4);
+    assert.equal(out.macro?.length, 5);
     assert.equal(out.macro?.some(row => row.seriesKey === 'ipca_monthly'), false);
     assert.match(out.reason ?? '', /sgs_433/);
+  });
+
+  it('keeps core BCB series ok when the optional usd_cny cross rate fails', async () => {
+    const routes = bcbRoutes().map(route =>
+      route.match.includes('frankfurter') ? { ...route, response: { status: 500, body: { error: 'down' } } } : route,
+    );
+    const http = new MockHttpClient(routes);
+    const out = await bcbMacroConnector.collect(context(http));
+
+    assert.equal(out.status, 'ok');
+    assert.equal(out.macro?.length, 6);
+    assert.equal(out.macro?.some(row => row.seriesKey === 'usd_cny'), false);
+    assert.deepEqual(out.meta?.['optionalFailures'], ['usd_cny:invalid_json']);
   });
 
   it('returns blocked when every SGS series fails', async () => {
@@ -393,7 +430,7 @@ describe('official connectors through the runner', () => {
       const firstCounts = store.counts();
       assert.equal(firstCounts.geo_regions, 5);
       assert.equal(firstCounts.geo_cep_cache, 2);
-      assert.equal(firstCounts.macro_series, 6);
+      assert.equal(firstCounts.macro_series, 7);
 
       const second = await runCollectors(store, {
         connectors,
