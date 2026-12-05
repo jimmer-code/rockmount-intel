@@ -924,15 +924,21 @@ export default function Simulator() {
   const rows = input ? compareChannels(input) : [];
   const alerts = input ? detectPriceCliffs(state.channel, input) : [];
 
-  const rawCnySource = latest.cnyBrlSource ?? 'frankfurter_ecb_cross';
-  const cnySourceLabel = rawCnySource === 'frankfurter_ecb_cross' || rawCnySource === 'bcb_cross_rate' || rawCnySource === 'frankfurter_ecb_fallback'
-    ? t(`fx.src.${rawCnySource}` as I18nKey)
-    : rawCnySource;
-  const impliedUsdCny = latest.impliedUsdCny ?? (latest.usdBrl !== null && cnyBrl !== null && cnyBrl > 0 ? latest.usdBrl / cnyBrl : null);
+  const rawCnySource = latest.cnyBrlSource;
+  const cnySourceLabel = fx?.kind === 'derived'
+    ? t('fx.src.derived')
+    : !rawCnySource
+      ? t('fx.src.unknown')
+      : rawCnySource === 'frankfurter_ecb_cross' || rawCnySource === 'bcb_cross_rate' || rawCnySource === 'frankfurter_ecb_fallback'
+        ? t(`fx.src.${rawCnySource}` as I18nKey)
+        : rawCnySource;
+  const impliedUsdCny = fx?.kind === 'derived'
+    ? fx.usdCny
+    : (latest.impliedUsdCny ?? (latest.usdBrl !== null && cnyBrl !== null && cnyBrl > 0 ? latest.usdBrl / cnyBrl : null));
   const fxSource = t('fx.source', {
     ptaxDate: latest.usdBrlDate ?? '—',
     cnySource: cnySourceLabel,
-    cnyDate: latest.cnyBrlDate ?? latest.usdBrlDate ?? '—',
+    cnyDate: fx?.kind === 'derived' ? (latest.usdBrlDate ?? '—') : (latest.cnyBrlDate ?? latest.usdBrlDate ?? '—'),
     impliedUsdCny: fmtNumber(impliedUsdCny, 2, locale),
   });
 

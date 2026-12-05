@@ -69,10 +69,12 @@ export const PT_BR: Record<I18nKey, string> = {
   'tip.sfp': 'Programa de frete do TikTok Shop: 6% do preço, limitado a R$50 por item e não reembolsado em devoluções.',
 
   'fx.sourceTerm': 'Fonte do câmbio',
-  'fx.source': 'USD/BRL: PTAX de fechamento do Banco Central ({{ptaxDate}}). CNY/BRL: taxa cruzada {{cnySource}} ({{cnyDate}}); USD/CNY implícito {{impliedUsdCny}}.',
+  'fx.source': 'USD/BRL: PTAX de fechamento do Banco Central ({{ptaxDate}}). CNY/BRL: {{cnySource}} ({{cnyDate}}); USD/CNY implícito {{impliedUsdCny}}.',
   'fx.src.frankfurter_ecb_cross': 'taxa cruzada Frankfurter / ECB',
   'fx.src.bcb_cross_rate': 'taxa cruzada BCB',
   'fx.src.frankfurter_ecb_fallback': 'taxa alternativa Frankfurter / ECB',
+  'fx.src.derived': 'estimativa derivada da PTAX',
+  'fx.src.unknown': 'fonte não informada',
 
   'sim.title': 'Simulador de Lucro e Precificação',
   'sim.presets': 'Cenários prontos',

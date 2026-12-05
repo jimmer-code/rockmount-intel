@@ -900,6 +900,29 @@ describe('cny brl cross-rate resolution', () => {
     assert.equal(corrupt.usdCny, null);
   });
 
+  it('resolves the same-source ECB pair even when BCB PTAX is missing', () => {
+    const result = resolveCnyBrlCrossRate({
+      usdBrlSeries: [],
+      usdCnySeries: [{ period: '2026-12-04', value: 6.6706, extra: { brlRate: 5.7035 } }],
+    });
+    assert.equal(result.cnyBrlEstimate, 0.855021);
+    assert.equal(result.cnyBrlDate, '2026-12-04');
+    assert.equal(result.cnyBrlSource, 'frankfurter_ecb_cross');
+    assert.equal(result.cnyBrlStatus, 'ok');
+    assert.equal(result.cnyBrlWarning, null);
+    assert.equal(result.impliedUsdCny, 6.6706);
+    assert.equal(result.usdCny, 6.6706);
+    assert.equal(result.fxDateGapDays, null);
+
+    const outOfRange = resolveCnyBrlCrossRate({
+      usdBrlSeries: [],
+      usdCnySeries: [{ period: '2026-12-04', value: 0.9, extra: { brlRate: 5.7035 } }],
+    });
+    assert.equal(outOfRange.cnyBrlEstimate, null);
+    assert.equal(outOfRange.cnyBrlStatus, 'invalid');
+    assert.equal(outOfRange.cnyBrlWarning, 'cny_brl_implied_usd_cny_out_of_range');
+  });
+
   it('reports missing series as degraded rather than fabricating a rate', () => {
     const result = resolveCnyBrlCrossRate({ usdBrlSeries: [], usdCnySeries: [], directCnySeries: [] });
     assert.equal(result.cnyBrlEstimate, null);

@@ -164,7 +164,8 @@ function impliedUsdCnyInBounds(implied: number | null): boolean {
  */
 export function resolveCnyBrlCrossRate(input: CnyBrlCrossRateInput): CnyBrlCrossRateResult {
   const usdBrl = latestPoint(input.usdBrlSeries);
-  const usdCnySeriesUsable = latestPoint(input.usdCnySeries) !== null;
+  const latestUsdCny = latestPoint(input.usdCnySeries);
+  const usdCnySeriesUsable = latestUsdCny !== null;
 
   if (usdBrl && usdCnySeriesUsable) {
     const aligned = alignToDate(usdBrl.period, input.usdCnySeries);
@@ -226,6 +227,25 @@ export function resolveCnyBrlCrossRate(input: CnyBrlCrossRateInput): CnyBrlCross
         impliedUsdCny,
         usdCny: usdCny.value,
         fxDateGapDays,
+      };
+    }
+  }
+
+  if (!usdBrl && latestUsdCny) {
+    const ecbBrlRate = readPositiveNumber(latestUsdCny.extra, 'brlRate');
+    if (ecbBrlRate !== null) {
+      if (!impliedUsdCnyInBounds(latestUsdCny.value)) {
+        return invalidResult('cny_brl_implied_usd_cny_out_of_range', round4(latestUsdCny.value), null, latestUsdCny.period, FX_SOURCE_ECB_CROSS, latestUsdCny.value);
+      }
+      return {
+        cnyBrlEstimate: round6(ecbBrlRate / latestUsdCny.value),
+        cnyBrlDate: latestUsdCny.period,
+        cnyBrlSource: FX_SOURCE_ECB_CROSS,
+        cnyBrlStatus: 'ok',
+        cnyBrlWarning: null,
+        impliedUsdCny: round4(latestUsdCny.value),
+        usdCny: latestUsdCny.value,
+        fxDateGapDays: null,
       };
     }
   }

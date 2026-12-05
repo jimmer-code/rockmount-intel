@@ -67,10 +67,12 @@ export const ZH_CN = {
   'tip.sfp': 'TikTok Shop 运费补贴计划：按售价收 6%，单件封顶 R$50，买家退货时不退还。',
 
   'fx.sourceTerm': '汇率来源',
-  'fx.source': 'USD/BRL：巴西央行 BCB PTAX 收盘价（{{ptaxDate}}）。CNY/BRL：{{cnySource}} 交叉汇率（{{cnyDate}}）；隐含 USD/CNY {{impliedUsdCny}}。',
+  'fx.source': 'USD/BRL：巴西央行 BCB PTAX 收盘价（{{ptaxDate}}）。CNY/BRL：{{cnySource}}（{{cnyDate}}）；隐含 USD/CNY {{impliedUsdCny}}。',
   'fx.src.frankfurter_ecb_cross': 'Frankfurter / ECB 交叉汇率',
   'fx.src.bcb_cross_rate': 'BCB 交叉汇率',
   'fx.src.frankfurter_ecb_fallback': 'Frankfurter / ECB 兜底汇率',
+  'fx.src.derived': 'PTAX 与默认 USD/CNY 推算',
+  'fx.src.unknown': '未标注来源',
 
   'sim.title': '利润与悬崖定价沙盘',
   'sim.presets': '一键预设',
