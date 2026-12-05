@@ -389,7 +389,7 @@ export const PT_BR: Record<I18nKey, string> = {
   'csv.defaults': 'Colunas vazias usam o simulador: {{channel}}, origem {{origin}}, frete {{lastMile}}',
   'csv.hero.kicker': 'Vazamento mensal estimado da loja',
   'csv.hero.perMonth': '/ mês',
-  'csv.hero.summary': '{{total}} SKUs analisados · {{cliff}} no degrau de R$80/R$79 · {{lossThin}} em prejuízo ou margem fina · vazamento estimado de {{bleed}}/mês',
+  'csv.hero.summary': '{{total}} SKUs analisados · {{cliff}} no {{cliffLabel}} · {{lossThin}} em prejuízo ou margem fina · vazamento estimado de {{bleed}}/mês',
   'csv.hero.unitsLabel': 'Vendas/mês padrão',
   'csv.hero.unitsCaptionCsv': 'A planilha trouxe vendas mensais; células vazias ou inválidas usam este padrão.',
   'csv.hero.unitsCaptionDefault': 'A planilha não trouxe vendas mensais; todos os SKUs usam este padrão para estimar o vazamento.',

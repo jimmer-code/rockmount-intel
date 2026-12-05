@@ -7,6 +7,7 @@ import { emptyOverlayTemplate, parsePrivateOverlay } from '../data/overlay.ts';
 import {
   DEFAULT_MONTHLY_UNITS,
   auditCsvBatch,
+  describeAuditCliffLabel,
   exportAuditReportCsv,
   formatAuditDiagnosticShareText,
   generateCsvTemplate,
@@ -148,6 +149,7 @@ function AuditResult({
           <p className="bleed-hero__summary">
             {t('csv.hero.summary', {
               total: s.totalRows,
+              cliffLabel: describeAuditCliffLabel(result.rows, locale),
               cliff: s.cliffCount,
               lossThin: s.lossOrThinCount,
               bleed: bleeding,
@@ -305,10 +307,14 @@ function AuditNextStep({ result, onSwitchToErp }: { result: CsvAuditBatchResult 
 function CsvAudit({
   audit,
   onAudit,
+  defaultMonthlyUnits,
+  onDefaultMonthlyUnitsChange,
   onSwitchToErp,
 }: {
   audit: AuditState | null;
   onAudit: (audit: AuditState | null) => void;
+  defaultMonthlyUnits: number;
+  onDefaultMonthlyUnitsChange: (value: number) => void;
   onSwitchToErp: () => void;
 }) {
   const macro = useSnapshot('macro');
@@ -317,7 +323,6 @@ function CsvAudit({
   const { state: sim } = useSimulatorState(resolveCnyBrl(fx));
   const [dragging, setDragging] = useState(false);
   const [readError, setReadError] = useState(false);
-  const [defaultMonthlyUnits, setDefaultMonthlyUnits] = useState(DEFAULT_MONTHLY_UNITS);
 
   const result = useMemo(() => {
     if (!audit) return null;
@@ -413,7 +418,7 @@ function CsvAudit({
         </ul>
       ) : null}
       {audit && result ? (
-        <AuditResult audit={audit} result={result} defaultMonthlyUnits={defaultMonthlyUnits} onDefaultMonthlyUnitsChange={setDefaultMonthlyUnits} />
+        <AuditResult audit={audit} result={result} defaultMonthlyUnits={defaultMonthlyUnits} onDefaultMonthlyUnitsChange={onDefaultMonthlyUnitsChange} />
       ) : null}
       <AuditNextStep result={result} onSwitchToErp={onSwitchToErp} />
     </div>
@@ -600,6 +605,7 @@ export function LensDrawer({ open, onClose }: { open: boolean; onClose: () => vo
   const [tab, setTab] = useState<Tab>('csv');
   // Lives here, above the sheet body, so the audit survives closing the drawer and switching tabs.
   const [audit, setAudit] = useState<AuditState | null>(null);
+  const [defaultMonthlyUnits, setDefaultMonthlyUnits] = useState(DEFAULT_MONTHLY_UNITS);
   const { t } = useI18n();
   const wide = tab === 'csv' && audit !== null;
 
@@ -620,7 +626,13 @@ export function LensDrawer({ open, onClose }: { open: boolean; onClose: () => vo
         {tab === 'csv' ? (
           <DataBoundary label="csv-audit">
             <Suspense fallback={<Loading rows={3} />}>
-              <CsvAudit audit={audit} onAudit={setAudit} onSwitchToErp={() => setTab('erp')} />
+              <CsvAudit
+                audit={audit}
+                onAudit={setAudit}
+                defaultMonthlyUnits={defaultMonthlyUnits}
+                onDefaultMonthlyUnitsChange={setDefaultMonthlyUnits}
+                onSwitchToErp={() => setTab('erp')}
+              />
             </Suspense>
           </DataBoundary>
         ) : (

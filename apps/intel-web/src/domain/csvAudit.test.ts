@@ -432,17 +432,26 @@ describe('exportAuditReportCsv', () => {
 });
 
 describe('exportAuditReportCsv repricing actions', () => {
-  it('includes monthly bleeding, recommended safe price and escape price', () => {
-    const csv = 'SKU;Plataforma;Preço (BRL);Custo (BRL);Vendas/mês\nML-79;Mercado Livre;79,00;30,00;60\n';
+  it('includes source line, monthly bleeding, recommended safe price and escape price', () => {
+    const csv = [
+      'SKU;Plataforma;Preço (BRL);Custo (BRL);Vendas/mês',
+      'ML-79;Mercado Livre;79,00;30,00;60',
+      ';Shopee;49,90;15,00;10',
+    ].join('\n');
     const audit = auditCsvBatch(csv, { sellerMode: 'br_local', fx: null, usdBrl: null });
     const report = exportAuditReportCsv(audit, 'pt-BR');
 
-    assert.ok(report.includes('SKU;Canal;Preço (BRL);Vendas/mês'));
+    assert.ok(report.includes('Linha;SKU;Canal;Preço (BRL);Vendas/mês'));
+    assert.ok(report.includes('2;ML-79;Mercado Livre'));
+    assert.ok(report.includes('3;;Shopee'));
     assert.ok(report.includes('754,33'));
     assert.ok(report.includes('78,90'));
     assert.ok(report.includes('95,14'));
 
     const zhReport = exportAuditReportCsv(audit, 'zh-CN');
+    assert.ok(zhReport.includes('行号,SKU,平台,售价 (BRL),月销量'));
+    assert.ok(zhReport.includes('2,ML-79,Mercado Livre'));
+    assert.ok(zhReport.includes('3,,Shopee'));
     assert.ok(zhReport.includes('754.33'));
     assert.ok(zhReport.includes('78.90'));
     assert.ok(zhReport.includes('95.14'));
@@ -450,10 +459,11 @@ describe('exportAuditReportCsv repricing actions', () => {
 });
 
 describe('formatAuditDiagnosticShareText', () => {
-  it('produces a zero-PII aggregate summary in zh-CN and pt-BR', () => {
+  it('produces a zero-PII aggregate summary in zh-CN and pt-BR with channel-accurate cliff thresholds', () => {
     const ptAudit = auditCsvBatch(generateCsvTemplate('pt-BR'), { sellerMode: 'br_local', fx: null, usdBrl: null });
     const ptText = formatAuditDiagnosticShareText(ptAudit, 'pt-BR');
     assert.ok(ptText.includes('6 SKUs analisados'));
+    assert.ok(ptText.includes('no degrau de R$79/R$80'));
     assert.ok(ptText.includes('vazamento estimado de R$'));
     assert.doesNotMatch(ptText, /[一-鿿]/);
     assert.doesNotMatch(ptText, /SHOPEE-82-PENHASCO|Kit organizador|82,00|40,00/);
@@ -465,8 +475,18 @@ describe('formatAuditDiagnosticShareText', () => {
     });
     const zhText = formatAuditDiagnosticShareText(zhAudit, 'zh-CN');
     assert.ok(zhText.includes('共扫描 6 个 SKU'));
+    assert.ok(zhText.includes('踩中R$79/R$80 悬崖 3 个'));
     assert.ok(zhText.includes('预计每月失血 R$'));
     assert.doesNotMatch(zhText, /SHOPEE-82-CLIFF|收纳套装|82\.00|40\.00/);
+
+    const noCliffAudit = auditCsvBatch('SKU;Plataforma;Preço (BRL);Custo (BRL)\nOK-1;Shopee;49,90;15,00', {
+      sellerMode: 'br_local',
+      fx: null,
+      usdBrl: null,
+    });
+    assert.ok(formatAuditDiagnosticShareText(noCliffAudit, 'zh-CN').includes('踩中价格悬崖 0 个'));
+    assert.ok(formatAuditDiagnosticShareText(noCliffAudit, 'pt-BR').includes('0 no degrau de preço'));
+    assert.ok(!formatAuditDiagnosticShareText(noCliffAudit, 'zh-CN').includes('R$79/R$80'));
   });
 });
 

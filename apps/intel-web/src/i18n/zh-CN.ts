@@ -387,7 +387,7 @@ export const ZH_CN = {
   'csv.defaults': '未填的列沿用定价沙盘：{{channel}}、发货州 {{origin}}、尾程 {{lastMile}}',
   'csv.hero.kicker': '全店每月预计失血金额',
   'csv.hero.perMonth': '/ 月',
-  'csv.hero.summary': '共扫描 {{total}} 个 SKU · 踩中 R$80/R$79 悬崖 {{cliff}} 个 · 亏损或薄利 {{lossThin}} 个 · 预计每月白丢 {{bleed}}',
+  'csv.hero.summary': '共扫描 {{total}} 个 SKU · 踩中{{cliffLabel}} {{cliff}} 个 · 亏损或薄利 {{lossThin}} 个 · 预计每月白丢 {{bleed}}',
   'csv.hero.unitsLabel': '默认单品月销量',
   'csv.hero.unitsCaptionCsv': 'CSV 已提供月销量列；空值或无效行使用此默认值。',
   'csv.hero.unitsCaptionDefault': 'CSV 未提供月销量列；所有 SKU 暂按此默认值估算失血。',

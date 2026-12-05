@@ -996,24 +996,43 @@ function diagnosticNote(row: CsvAuditRow, locale: Locale): string {
   return '';
 }
 
+function formatThresholdTag(value: number, locale: Locale): string {
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded) ? `R$${rounded}` : `R$${formatDecimal(rounded, 2, locale)}`;
+}
+
+export function describeAuditCliffLabel(rows: readonly CsvAuditRow[], locale: Locale): string {
+  const thresholds = [...new Set(
+    rows
+      .map(row => row.cliffAlert?.cliffPriceBrl)
+      .filter((value): value is number => value !== undefined && Number.isFinite(value))
+      .map(value => Math.round(value * 100) / 100),
+  )].sort((a, b) => a - b);
+  if (thresholds.length === 0) return locale === 'pt-BR' ? 'degrau de preço' : '价格悬崖';
+  const joined = thresholds.map(value => formatThresholdTag(value, locale)).join('/');
+  return locale === 'pt-BR' ? `degrau de ${joined}` : `${joined} 悬崖`;
+}
+
 export function formatAuditDiagnosticShareText(result: CsvAuditBatchResult, locale: Locale): string {
   const summary = result.summary;
   const bleed = fmtBrl(summary.totalMonthlyBleedBrl, 2, locale);
+  const cliffLabel = describeAuditCliffLabel(result.rows, locale);
   if (locale === 'pt-BR') {
-    return `Resumo Rockmount da auditoria de SKUs: ${summary.totalRows} SKUs analisados, ${summary.cliffCount} no degrau de R$79/R$80, ${summary.lossOrThinCount} em prejuízo ou margem fina, vazamento estimado de ${bleed}/mês. Quero um plano de reprecificação e diagnóstico profundo.`;
+    return `Resumo Rockmount da auditoria de SKUs: ${summary.totalRows} SKUs analisados, ${summary.cliffCount} no ${cliffLabel}, ${summary.lossOrThinCount} em prejuízo ou margem fina, vazamento estimado de ${bleed}/mês. Quero um plano de reprecificação e diagnóstico profundo.`;
   }
-  return `Rockmount SKU 体检摘要：共扫描 ${summary.totalRows} 个 SKU，踩中 R$79/R$80 悬崖 ${summary.cliffCount} 个，亏损或薄利 ${summary.lossOrThinCount} 个，预计每月失血 ${bleed}。请帮我制定调价与自动巡检方案。`;
+  return `Rockmount SKU 体检摘要：共扫描 ${summary.totalRows} 个 SKU，踩中${cliffLabel} ${summary.cliffCount} 个，亏损或薄利 ${summary.lossOrThinCount} 个，预计每月失血 ${bleed}。请帮我制定调价与自动巡检方案。`;
 }
 
 export function exportAuditReportCsv(result: CsvAuditBatchResult, locale: Locale): string {
   const delimiter: CsvDelimiter = locale === 'pt-BR' ? ';' : ',';
   const headers = locale === 'pt-BR'
-    ? ['SKU', 'Canal', 'Preço (BRL)', 'Vendas/mês', 'Lucro líquido (BRL)', 'Margem líquida (%)', 'Status', 'Vazamento mensal (BRL)', 'Preço seguro (BRL)', 'Preço de escape (BRL)', 'Nota de diagnóstico']
-    : ['SKU', '平台', '售价 (BRL)', '月销量', '单件净利 (BRL)', '净利率 (%)', '状态', '月失血 (BRL)', '建议安全价 (BRL)', '逃逸价 (BRL)', '诊断提示'];
+    ? ['Linha', 'SKU', 'Canal', 'Preço (BRL)', 'Vendas/mês', 'Lucro líquido (BRL)', 'Margem líquida (%)', 'Status', 'Vazamento mensal (BRL)', 'Preço seguro (BRL)', 'Preço de escape (BRL)', 'Nota de diagnóstico']
+    : ['行号', 'SKU', '平台', '售价 (BRL)', '月销量', '单件净利 (BRL)', '净利率 (%)', '状态', '月失血 (BRL)', '建议安全价 (BRL)', '逃逸价 (BRL)', '诊断提示'];
 
   const lines: string[] = [headers.map(header => renderReportCell(textCell(header), delimiter)).join(delimiter)];
   for (const row of result.rows) {
     const cells: ReportCell[] = [
+      numberCell(row.line, 0, locale),
       textCell(row.sku),
       textCell(CHANNEL_LABELS[row.channel]),
       numberCell(row.sellingPriceBrl, 2, locale),
