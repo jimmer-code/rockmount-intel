@@ -1,21 +1,25 @@
-import { Suspense, useMemo, useState, type ChangeEvent, type DragEvent } from 'react';
+import { Suspense, useId, useMemo, useState, type ChangeEvent, type DragEvent } from 'react';
 import { DataBoundary, useOverlay, useSnapshot, useSnapshots } from '../app/data.tsx';
 import { useSimulatorState } from '../app/simulatorState.tsx';
 import { PRIVATE_OVERLAY_SCHEMA_VERSION, type PrivateLensId, type PrivateOverlayBundle } from '../data/contract.ts';
 import { normalizeHandle, overlayCoverage } from '../data/merge.ts';
 import { emptyOverlayTemplate, parsePrivateOverlay } from '../data/overlay.ts';
 import {
+  DEFAULT_MONTHLY_UNITS,
   auditCsvBatch,
+  describeAuditCliffLabel,
   exportAuditReportCsv,
+  formatAuditDiagnosticShareText,
   generateCsvTemplate,
   type CsvAuditBatchResult,
   type CsvAuditRow,
   type CsvAuditStatus,
+  type CsvField,
   type CsvRowErrorReason,
 } from '../domain/csvAudit.ts';
 import { fmtBrl, fmtPct } from '../domain/format.ts';
 import { useI18n, type I18nKey } from '../i18n/index.tsx';
-import { CHANNEL_NAME, resolveCnyBrl, resolveFx } from '../pages/simulator/model.ts';
+import { CHANNEL_NAME, channelFeeOptions, resolveCnyBrl, resolveFx } from '../pages/simulator/model.ts';
 import { Boundary, CloseButton, Loading, Sheet, Tile } from '../ui/primitives.tsx';
 
 export const LENSES: Record<PrivateLensId, { title: I18nKey; join: string; fields: I18nKey; where: I18nKey }> = {
@@ -57,7 +61,7 @@ function downloadText(fileName: string, text: string, type: string): void {
 
 interface AuditState {
   fileName: string;
-  result: CsvAuditBatchResult;
+  rawText: string;
 }
 
 const STATUS_KEY: Record<CsvAuditStatus, I18nKey> = {
@@ -80,6 +84,24 @@ const ERROR_KEY: Record<CsvRowErrorReason, I18nKey> = {
   not_computable: 'csv.error.not_computable',
 };
 
+const CSV_FIELD_KEY: Record<CsvField, I18nKey> = {
+  sku: 'csv.field.sku',
+  cost: 'csv.field.cost',
+  firstMile: 'csv.field.firstMile',
+  sellingPriceBrl: 'csv.field.sellingPriceBrl',
+  channel: 'csv.field.channel',
+  originUf: 'csv.field.originUf',
+  destUf: 'csv.field.destUf',
+  lastMileBrl: 'csv.field.lastMileBrl',
+  returnRatePct: 'csv.field.returnRatePct',
+  taxKind: 'csv.field.taxKind',
+  affiliateCommissionPct: 'csv.field.affiliateCommissionPct',
+  acosPct: 'csv.field.acosPct',
+  monthlyUnits: 'csv.field.monthlyUnits',
+  fulfillment: 'csv.field.fulfillment',
+  reverseShippingBrl: 'csv.field.reverseShippingBrl',
+};
+
 function RowNote({ row }: { row: CsvAuditRow }) {
   const { locale, t } = useI18n();
   const brl = (v: number) => fmtBrl(v, 2, locale);
@@ -91,11 +113,23 @@ function RowNote({ row }: { row: CsvAuditRow }) {
   return <span className="muted">—</span>;
 }
 
-function AuditResult({ audit }: { audit: AuditState }) {
+function AuditResult({
+  audit,
+  result,
+  defaultMonthlyUnits,
+  onDefaultMonthlyUnitsChange,
+}: {
+  audit: AuditState;
+  result: CsvAuditBatchResult;
+  defaultMonthlyUnits: number;
+  onDefaultMonthlyUnitsChange: (value: number) => void;
+}) {
   const { locale, t } = useI18n();
   const [onlyRisky, setOnlyRisky] = useState(false);
-  const { result } = audit;
+  const unitsInputId = useId();
+  const unitsCaptionId = useId();
   const s = result.summary;
+  const bleeding = fmtBrl(s.totalMonthlyBleedBrl, 2, locale);
   const rows = onlyRisky ? result.rows.filter(r => r.status === 'loss' || r.status === 'cliff') : result.rows;
   const errorsByReason = useMemo(() => {
     const map = new Map<CsvRowErrorReason, number[]>();
@@ -105,6 +139,53 @@ function AuditResult({ audit }: { audit: AuditState }) {
 
   return (
     <section className="csv-result" aria-label={t('csv.resultLabel', { file: audit.fileName })}>
+      <div className="bleed-hero">
+        <div className="bleed-hero__main">
+          <span className="bleed-hero__kicker">{t('csv.hero.kicker')}</span>
+          <strong className="bleed-hero__amount">
+            <span>{bleeding}</span>
+            <small>{t('csv.hero.perMonth')}</small>
+          </strong>
+          <p className="bleed-hero__summary">
+            {t('csv.hero.summary', {
+              total: s.totalRows,
+              cliffLabel: describeAuditCliffLabel(result.rows, locale),
+              cliff: s.cliffCount,
+              lossThin: s.lossOrThinCount,
+              bleed: bleeding,
+            })}
+          </p>
+          <div className="bleed-hero__volume">
+            <label htmlFor={unitsInputId}>{t('csv.hero.unitsLabel')}</label>
+            <input
+              id={unitsInputId}
+              name="defaultMonthlyUnits"
+              type="number"
+              min={0}
+              step={1}
+              inputMode="numeric"
+              value={defaultMonthlyUnits}
+              aria-describedby={unitsCaptionId}
+              onChange={event => onDefaultMonthlyUnitsChange(Math.max(0, Number(event.target.value) || 0))}
+            />
+            <span id={unitsCaptionId} className="muted small">
+              {t(s.hasVolumeColumn ? 'csv.hero.unitsCaptionCsv' : 'csv.hero.unitsCaptionDefault')}
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn btn--solid bleed-hero__cta"
+          onClick={() => downloadText(t('csv.reportFile'), exportAuditReportCsv(result, locale), 'text/csv;charset=utf-8')}
+        >
+          {t('csv.export')}
+        </button>
+      </div>
+      {s.mappedFields.length ? (
+        <p className="csv-fields muted small">
+          {t('csv.fieldsMapped')} {s.mappedFields.map(field => t(CSV_FIELD_KEY[field])).join(' · ')}
+        </p>
+      ) : null}
       <div className="tiles tiles--4 csv-kpis">
         <Tile label={t('csv.kpi.total')} value={s.totalRows} sub={<span className="muted small">{audit.fileName}</span>} />
         <Tile label={t('csv.kpi.loss')} value={<span className={s.lossCount ? 'sim-neg' : ''}>{s.lossCount}</span>} />
@@ -131,15 +212,8 @@ function AuditResult({ audit }: { audit: AuditState }) {
             {t('csv.filter.risky')}
           </button>
         </div>
-        <button
-          type="button"
-          className="btn"
-          onClick={() => downloadText(t('csv.reportFile'), exportAuditReportCsv(result, locale), 'text/csv;charset=utf-8')}
-        >
-          {t('csv.export')}
-        </button>
       </div>
-      <div className="table-scroll csv-table-wrap">
+      <div className="table-scroll csv-table-wrap" role="region" aria-label={t('csv.tableLabel')} tabIndex={0}>
         <table className="data-table csv-table">
           <thead>
             <tr>
@@ -149,8 +223,10 @@ function AuditResult({ audit }: { audit: AuditState }) {
               <th className="r">{t('csv.col.net')}</th>
               <th className="r">{t('csv.col.margin')}</th>
               <th>{t('csv.col.status')}</th>
+              <th className="r">{t('csv.col.monthlyBleed')}</th>
               <th>{t('csv.col.note')}</th>
               <th className="r">{t('csv.col.safe')}</th>
+              <th className="r">{t('csv.col.escape')}</th>
             </tr>
           </thead>
           <tbody>
@@ -166,10 +242,12 @@ function AuditResult({ audit }: { audit: AuditState }) {
                 <td>
                   <span className={`csv-badge csv-badge--${row.status}`}>{t(STATUS_KEY[row.status])}</span>
                 </td>
+                <td className={`r num ${row.monthlyBleedBrl > 0 ? 'sim-neg' : ''}`}>{fmtBrl(row.monthlyBleedBrl, 2, locale)}</td>
                 <td className="csv-table__note">
                   <RowNote row={row} />
                 </td>
                 <td className="r num">{fmtBrl(row.recommendedSafePriceBrl, 2, locale)}</td>
+                <td className="r num">{fmtBrl(row.escapePriceBrl, 2, locale)}</td>
               </tr>
             ))}
           </tbody>
@@ -180,7 +258,65 @@ function AuditResult({ audit }: { audit: AuditState }) {
   );
 }
 
-function CsvAudit({ audit, onAudit }: { audit: AuditState | null; onAudit: (audit: AuditState | null) => void }) {
+function AuditNextStep({ result, onSwitchToErp }: { result: CsvAuditBatchResult | null; onSwitchToErp: () => void }) {
+  const { locale, t } = useI18n();
+  const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied' | 'failed'>('idle');
+
+  const copyShareText = async () => {
+    if (!result) return;
+    if (!navigator.clipboard) {
+      setCopyFeedback('failed');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(formatAuditDiagnosticShareText(result, locale));
+      setCopyFeedback('copied');
+      window.setTimeout(() => setCopyFeedback('idle'), 1600);
+    } catch {
+      setCopyFeedback('failed');
+    }
+  };
+
+  const copyButton = (
+    <button type="button" className={locale === 'pt-BR' ? 'btn btn--solid' : 'btn'} disabled={!result} onClick={() => void copyShareText()}>
+      {t(locale === 'zh-CN' ? 'csv.next.cn.copy' : 'csv.next.br.copy')}
+    </button>
+  );
+  const erpButton = (
+    <button type="button" className={locale === 'zh-CN' ? 'btn btn--solid' : 'btn'} onClick={onSwitchToErp}>
+      {t(locale === 'zh-CN' ? 'csv.next.cn.erp' : 'csv.next.br.erp')}
+    </button>
+  );
+
+  return (
+    <section className="csv-next">
+      <div>
+        <h3>{t(locale === 'zh-CN' ? 'csv.next.cn.title' : 'csv.next.br.title')}</h3>
+        <p>{t(locale === 'zh-CN' ? 'csv.next.cn.body' : 'csv.next.br.body')}</p>
+      </div>
+      <div className="csv-next__actions">
+        {locale === 'zh-CN' ? <>{erpButton}{copyButton}</> : <>{copyButton}{erpButton}</>}
+        <span className="csv-copy-feedback" aria-live="polite">
+          {copyFeedback === 'copied' ? t('csv.next.copied') : copyFeedback === 'failed' ? t('csv.next.copyFailed') : ''}
+        </span>
+      </div>
+    </section>
+  );
+}
+
+function CsvAudit({
+  audit,
+  onAudit,
+  defaultMonthlyUnits,
+  onDefaultMonthlyUnitsChange,
+  onSwitchToErp,
+}: {
+  audit: AuditState | null;
+  onAudit: (audit: AuditState | null) => void;
+  defaultMonthlyUnits: number;
+  onDefaultMonthlyUnitsChange: (value: number) => void;
+  onSwitchToErp: () => void;
+}) {
   const macro = useSnapshot('macro');
   const { locale, sellerMode, t } = useI18n();
   const fx = useMemo(() => resolveFx(macro.latest), [macro]);
@@ -188,30 +324,41 @@ function CsvAudit({ audit, onAudit }: { audit: AuditState | null; onAudit: (audi
   const [dragging, setDragging] = useState(false);
   const [readError, setReadError] = useState(false);
 
+  const result = useMemo(() => {
+    if (!audit) return null;
+    return auditCsvBatch(audit.rawText, {
+      sellerMode,
+      fx,
+      usdBrl: macro.latest.usdBrl,
+      defaultChannel: sim.channel,
+      defaultTaxKind: sim.taxKind,
+      defaultOriginUf: sim.originUf,
+      defaultDestUf: sim.destUf,
+      defaultLastMileBrl: sim.lastMileBrl,
+      defaultSimplesRatePct: sim.simplesRatePct,
+      defaultVetSpreadPct: sim.vetSpreadPct,
+      defaultMonthlyUnits,
+      defaultReverseShippingBrl: sim.reverseShippingCostBrl,
+      defaultAffiliateCommissionPct: sim.affiliateCommissionPct,
+      channelFeeOptions: channelFeeOptions(sim),
+    });
+  }, [audit, sellerMode, fx, macro.latest.usdBrl, sim, defaultMonthlyUnits]);
+
   const run = async (file: File | undefined) => {
     if (!file) return;
     try {
       const text = await file.text();
       setReadError(false);
-      onAudit({
-        fileName: file.name,
-        result: auditCsvBatch(text, {
-          sellerMode,
-          fx,
-          usdBrl: macro.latest.usdBrl,
-          defaultChannel: sim.channel,
-          defaultTaxKind: sim.taxKind,
-          defaultOriginUf: sim.originUf,
-          defaultDestUf: sim.destUf,
-          defaultLastMileBrl: sim.lastMileBrl,
-          defaultSimplesRatePct: sim.simplesRatePct,
-          defaultVetSpreadPct: sim.vetSpreadPct,
-        }),
-      });
+      onAudit({ fileName: file.name, rawText: text });
     } catch {
       setReadError(true);
       onAudit(null);
     }
+  };
+
+  const runSample = () => {
+    setReadError(false);
+    onAudit({ fileName: t('csv.templateFile'), rawText: generateCsvTemplate(locale) });
   };
 
   const onFile = (event: ChangeEvent<HTMLInputElement>) => {
@@ -236,11 +383,14 @@ function CsvAudit({ audit, onAudit }: { audit: AuditState | null; onAudit: (audi
         <span>{t('csv.privacy')}</span>
       </p>
       <div className="csv-actions">
+        <button type="button" className="btn btn--solid" onClick={runSample}>
+          {t('csv.sample')}
+        </button>
         <button type="button" className="btn" onClick={() => downloadText(t('csv.templateFile'), generateCsvTemplate(locale), 'text/csv;charset=utf-8')}>
           {t('csv.template')}
         </button>
         {audit ? (
-          <button type="button" className="btn btn--ghost" onClick={() => onAudit(null)}>
+          <button type="button" className="btn btn--ghost" onClick={() => { setReadError(false); onAudit(null); }}>
             {t('csv.clear')}
           </button>
         ) : null}
@@ -267,7 +417,10 @@ function CsvAudit({ audit, onAudit }: { audit: AuditState | null; onAudit: (audi
           <li>{t('csv.readError')}</li>
         </ul>
       ) : null}
-      {audit ? <AuditResult audit={audit} /> : null}
+      {audit && result ? (
+        <AuditResult audit={audit} result={result} defaultMonthlyUnits={defaultMonthlyUnits} onDefaultMonthlyUnitsChange={onDefaultMonthlyUnitsChange} />
+      ) : null}
+      <AuditNextStep result={result} onSwitchToErp={onSwitchToErp} />
     </div>
   );
 }
@@ -452,6 +605,7 @@ export function LensDrawer({ open, onClose }: { open: boolean; onClose: () => vo
   const [tab, setTab] = useState<Tab>('csv');
   // Lives here, above the sheet body, so the audit survives closing the drawer and switching tabs.
   const [audit, setAudit] = useState<AuditState | null>(null);
+  const [defaultMonthlyUnits, setDefaultMonthlyUnits] = useState(DEFAULT_MONTHLY_UNITS);
   const { t } = useI18n();
   const wide = tab === 'csv' && audit !== null;
 
@@ -472,7 +626,13 @@ export function LensDrawer({ open, onClose }: { open: boolean; onClose: () => vo
         {tab === 'csv' ? (
           <DataBoundary label="csv-audit">
             <Suspense fallback={<Loading rows={3} />}>
-              <CsvAudit audit={audit} onAudit={setAudit} />
+              <CsvAudit
+                audit={audit}
+                onAudit={setAudit}
+                defaultMonthlyUnits={defaultMonthlyUnits}
+                onDefaultMonthlyUnitsChange={setDefaultMonthlyUnits}
+                onSwitchToErp={() => setTab('erp')}
+              />
             </Suspense>
           </DataBoundary>
         ) : (
