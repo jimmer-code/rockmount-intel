@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  AMAZON_FULFILLMENT_WEIGHT_TIERS,
   ML_FREE_SHIPPING_WEIGHT_TIERS,
+  SIMPLES_ANEXO_I_BRACKETS,
+  TIKTOK_AFFILIATE_PRESETS,
   compareChannels,
+  computeKitComparison,
   computeOrderEconomics,
   computeUnitEconomics,
   cnyToBrl,
@@ -428,7 +432,7 @@ describe('price cliff detector', () => {
     close(alert.recommendedProfitBrl, profitAt('mercadolivre', input, 78.9));
     close(alert.currentProfitBrl, profitAt('mercadolivre', input, 79));
     assert.ok(alert.escapePriceBrl !== null);
-    close(alert.escapePriceBrl, 102.53);
+    close(alert.escapePriceBrl, 94.72);
     assert.ok(profitAt('mercadolivre', input, alert.escapePriceBrl) + 1e-9 >= profitAt('mercadolivre', input, 78.9));
   });
 
@@ -603,6 +607,285 @@ describe('V2 engine property invariants', () => {
     assert.ok(Number.isFinite(profitSum));
     assert.ok(alertCount >= 0);
     assert.ok(elapsedMs < 200, `500 SKU evaluations took ${elapsedMs.toFixed(2)}ms`);
+  });
+});
+
+describe('V2.1 ML fulfillment mutual exclusion', () => {
+  const low = () => brInput({ sellingPriceBrl: 49.9, channelFeeOptions: { mlFulfillment: 'full' } });
+  const high = () => brInput({ sellingPriceBrl: 82, channelFeeOptions: { mlFulfillment: 'full' } });
+
+  it('ML Full at R$49.90 charges the Envios tier fee and ignores baseLastMileBrl entirely', () => {
+    const base5 = computeOrderEconomics('mercadolivre', { ...low(), baseLastMileBrl: 5 })!;
+    const base25 = computeOrderEconomics('mercadolivre', { ...low(), baseLastMileBrl: 25 })!;
+    close(base5.costStack.lastMileBrl, 6.25);
+    assert.equal(base5.platformFee.usesPlatformFulfillmentFreight, true);
+    assert.equal(base5.platformFee.fixedFeeBrl, 0);
+    assert.equal(base5.netProfitBrl, base25.netProfitBrl);
+    assert.equal(base5.totalCostBrl, base25.totalCostBrl);
+  });
+
+  it('ML Full and Flex at R$82.00 both charge the mandatory free-shipping surcharge and ignore baseLastMileBrl', () => {
+    for (const fulfillment of ['full', 'flex'] as const) {
+      const input = { ...high(), channelFeeOptions: { mlFulfillment: fulfillment } };
+      const base5 = computeOrderEconomics('mercadolivre', { ...input, baseLastMileBrl: 5 })!;
+      const base25 = computeOrderEconomics('mercadolivre', { ...input, baseLastMileBrl: 25 })!;
+      close(base5.costStack.lastMileBrl, 18.9);
+      assert.equal(base5.platformFee.mlFreeShippingSurchargeBrl, 18.9);
+      assert.equal(base5.platformFee.usesPlatformFulfillmentFreight, true);
+      assert.equal(base5.netProfitBrl, base25.netProfitBrl);
+    }
+  });
+
+  it('ML Flex at R$49.90 charges the R$6.75 fixed fee plus generic seller freight', () => {
+    const input = brInput({ sellingPriceBrl: 49.9, baseLastMileBrl: 5, channelFeeOptions: { mlFulfillment: 'flex' } });
+    const result = computeOrderEconomics('mercadolivre', input)!;
+    assert.equal(result.platformFee.fixedFeeBrl, 6.75);
+    assert.equal(result.platformFee.usesPlatformFulfillmentFreight, false);
+    assert.equal(result.platformFee.platformFulfillmentFreightBrl, 0);
+    close(result.costStack.lastMileBrl, 5);
+    const expensiveFreight = computeOrderEconomics('mercadolivre', { ...input, baseLastMileBrl: 25 })!;
+    close(expensiveFreight.costStack.lastMileBrl, 25);
+    assert.ok(expensiveFreight.netProfitBrl < result.netProfitBrl);
+  });
+
+  it('honors the mlUnder79EnviosBrl override and the per-tier Envios table', () => {
+    const custom = computeOrderEconomics('mercadolivre', {
+      ...low(),
+      channelFeeOptions: { mlFulfillment: 'full', mlUnder79EnviosBrl: 4.1 },
+    })!;
+    close(custom.costStack.lastMileBrl, 4.1);
+    const light = computeOrderEconomics('mercadolivre', {
+      ...low(),
+      channelFeeOptions: { mlFulfillment: 'full', mlWeightTier: 'up_to_300g' },
+    })!;
+    close(light.costStack.lastMileBrl, ML_FREE_SHIPPING_WEIGHT_TIERS.up_to_300g.under79EnviosBrl);
+  });
+});
+
+describe('V2.1 Amazon FBA/DBA fulfillment', () => {
+  const amz = (price: number, fulfillment: 'fba' | 'dba' | 'self', baseLastMileBrl = 5) => computeOrderEconomics('amazon_br', brInput({
+    sellingPriceBrl: price,
+    baseLastMileBrl,
+    channelFeeOptions: { amazonFulfillment: fulfillment },
+  }))!;
+
+  it('FBA and DBA at R$49.90 use the light-parcel under-79 fees and ignore baseLastMileBrl', () => {
+    const tier = AMAZON_FULFILLMENT_WEIGHT_TIERS['250g_to_500g'];
+    const fba5 = amz(49.9, 'fba', 5);
+    const fba25 = amz(49.9, 'fba', 25);
+    close(fba5.costStack.lastMileBrl, tier.fbaUnder79Brl);
+    assert.equal(fba5.platformFee.usesPlatformFulfillmentFreight, true);
+    assert.equal(fba5.netProfitBrl, fba25.netProfitBrl);
+    close(amz(49.9, 'dba').costStack.lastMileBrl, tier.dbaUnder79Brl);
+  });
+
+  it('FBA and DBA at R$82.00 step up to the ≥R$79 fees and still ignore baseLastMileBrl', () => {
+    const tier = AMAZON_FULFILLMENT_WEIGHT_TIERS['250g_to_500g'];
+    const fba = amz(82, 'fba');
+    const dba = amz(82, 'dba');
+    close(fba.costStack.lastMileBrl, tier.fbaGte79Brl);
+    close(dba.costStack.lastMileBrl, tier.dbaGte79Brl);
+    assert.equal(fba.netProfitBrl, amz(82, 'fba', 25).netProfitBrl);
+    assert.ok(fba.costStack.lastMileBrl > tier.fbaUnder79Brl);
+  });
+
+  it('Amazon self-fulfillment never charges platform freight and uses the seller freight', () => {
+    const self = amz(49.9, 'self');
+    assert.equal(self.platformFee.usesPlatformFulfillmentFreight, false);
+    assert.equal(self.platformFee.platformFulfillmentFreightBrl, 0);
+    close(self.costStack.lastMileBrl, 5);
+    close(amz(49.9, 'self', 25).costStack.lastMileBrl, 25);
+  });
+
+  it('detects the Amazon R$79 dead zone at R$82, recommending R$78.90 plus an escape price', () => {
+    const input = brInput({ sellingPriceBrl: 82, channelFeeOptions: { amazonFulfillment: 'fba' } });
+    const alerts = detectPriceCliffs('amazon_br', input).filter(a => a.severity === 'in_dead_zone');
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0]!.cliffPriceBrl, 79);
+    assert.equal(alerts[0]!.recommendedPriceBrl, 78.9);
+    assert.ok(alerts[0]!.escapePriceBrl > 82);
+    assert.ok(alerts[0]!.recommendedProfitBrl > alerts[0]!.currentProfitBrl);
+    const escaped = computeOrderEconomics('amazon_br', { ...input, sellingPriceBrl: alerts[0]!.escapePriceBrl })!;
+    assert.ok(escaped.netProfitBrl >= alerts[0]!.recommendedProfitBrl - 1e-6);
+  });
+
+  it('self-fulfillment has no R$79 fulfillment cliff because freight never steps up', () => {
+    const input = brInput({ sellingPriceBrl: 82, channelFeeOptions: { amazonFulfillment: 'self' } });
+    assert.equal(detectPriceCliffs('amazon_br', input).filter(a => a.cliffPriceBrl === 79).length, 0);
+  });
+
+  it('weight tiers scale both FBA and DBA fees', () => {
+    const heavy = computeOrderEconomics('amazon_br', brInput({
+      sellingPriceBrl: 82,
+      channelFeeOptions: { amazonFulfillment: 'fba', amazonWeightTier: '1kg_to_2kg' },
+    }))!;
+    close(heavy.costStack.lastMileBrl, AMAZON_FULFILLMENT_WEIGHT_TIERS['1kg_to_2kg'].fbaGte79Brl);
+  });
+});
+
+describe('V2.1 TikTok affiliate presets', () => {
+  it('exposes exactly the 0/12/20 quick tiers', () => {
+    assert.deepEqual([...TIKTOK_AFFILIATE_PRESETS], [0, 12, 20]);
+  });
+
+  it('applies each tier only to TikTok Shop', () => {
+    for (const pct of TIKTOK_AFFILIATE_PRESETS) {
+      const input = brInput({ sellingPriceBrl: 69.9, affiliateCommissionPct: pct });
+      const tiktok = computeOrderEconomics('tiktok_shop_br', input)!;
+      close(tiktok.costStack.affiliateFeeBrl, input.sellingPriceBrl * (pct / 100));
+      for (const channel of ['shopee_br', 'mercadolivre', 'amazon_br'] as const) {
+        const other = computeOrderEconomics(channel, input)!;
+        assert.equal(other.costStack.affiliateFeeBrl, 0, channel);
+      }
+    }
+  });
+});
+
+describe('V2.1 kit comparison', () => {
+  it('keeps the 1-pack at the exact single-unit price and amortizes fixed fees across units', () => {
+    const input = brInput({ sellingPriceBrl: 30 });
+    const rows = computeKitComparison('shopee_br', input);
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0]!.units, 1);
+    assert.equal(rows[0]!.kitPriceBrl, 30);
+    assert.equal(rows[1]!.kitPriceBrl, 60);
+    assert.equal(rows[2]!.kitPriceBrl, 90);
+    close(rows[0]!.fixedFeePerUnitBrl, 4.5);
+    close(rows[1]!.fixedFeePerUnitBrl, 2.25);
+    assert.ok(rows[1]!.lastMilePerUnitBrl < rows[0]!.lastMilePerUnitBrl);
+    assert.ok(rows[1]!.profitPerUnitBrl > rows[0]!.profitPerUnitBrl);
+  });
+
+  it('applies the bundle discount only to multi-packs, never to the 1-pack', () => {
+    const input = brInput({ sellingPriceBrl: 49.9, channelFeeOptions: { mlFulfillment: 'full' } });
+    const rows = computeKitComparison('mercadolivre', input, { bundleDiscountPct: 10 });
+    assert.equal(rows[0]!.kitPriceBrl, 49.9);
+    assert.equal(rows[1]!.kitPriceBrl, Math.round(49.9 * 2 * 0.9 * 100) / 100);
+    assert.equal(rows[2]!.kitPriceBrl, Math.round(49.9 * 3 * 0.9 * 100) / 100);
+    const undiscounted = computeKitComparison('mercadolivre', input, { bundleDiscountPct: 0 });
+    assert.equal(undiscounted[1]!.kitPriceBrl, 99.8);
+  });
+
+  it('surfaces an in-dead-zone cliff when a multi-pack crosses the R$79 ML boundary', () => {
+    const input = brInput({ sellingPriceBrl: 40, localCostBrl: 12, channelFeeOptions: { mlFulfillment: 'full' } });
+    const rows = computeKitComparison('mercadolivre', input);
+    assert.equal(rows[1]!.kitPriceBrl, 80);
+    assert.ok(rows[1]!.cliffAlert, 'expected 2-pack at R$80 to sit in the ML dead zone');
+    assert.equal(rows[1]!.cliffAlert!.cliffPriceBrl, 79);
+    assert.equal(rows[0]!.cliffAlert, null);
+  });
+
+  it('scales goods cost per unit while keeping a single-order freight for the whole bundle', () => {
+    const input = brInput({ sellingPriceBrl: 30, localCostBrl: 10, channelFeeOptions: { mlFulfillment: 'full' } });
+    const rows = computeKitComparison('mercadolivre', input);
+    const single = computeOrderEconomics('mercadolivre', input)!;
+    assert.ok(rows[1]!.netProfitBrl > rows[0]!.netProfitBrl);
+    close(rows[1]!.lastMilePerUnitBrl, single.costStack.lastMileBrl / 2, 1e-6);
+  });
+
+  it('supports custom quantities and rejects invalid ones', () => {
+    const input = brInput({ sellingPriceBrl: 30 });
+    const rows = computeKitComparison('shopee_br', input, { quantities: [1, 4, 0, Number.NaN] });
+    assert.deepEqual(rows.map(r => r.units), [1, 4]);
+  });
+});
+
+describe('V2.1 pro tax and capital cost', () => {
+  it('publishes six Simples Anexo I brackets with the calibrated effective rates', () => {
+    const keys = Object.keys(SIMPLES_ANEXO_I_BRACKETS);
+    assert.equal(keys.length, 6);
+    assert.equal(SIMPLES_ANEXO_I_BRACKETS.faixa_1.effectiveRatePct, 4);
+    assert.equal(SIMPLES_ANEXO_I_BRACKETS.faixa_2.effectiveRatePct, 5.5);
+    assert.equal(SIMPLES_ANEXO_I_BRACKETS.faixa_3.effectiveRatePct, 7.8);
+    assert.equal(SIMPLES_ANEXO_I_BRACKETS.faixa_4.effectiveRatePct, 9.5);
+    assert.equal(SIMPLES_ANEXO_I_BRACKETS.faixa_5.effectiveRatePct, 12.5);
+    assert.equal(SIMPLES_ANEXO_I_BRACKETS.faixa_6.effectiveRatePct, 16.5);
+    assert.equal(SIMPLES_ANEXO_I_BRACKETS.faixa_1.upToAnnualRevenueBrl, 180_000);
+    assert.equal(SIMPLES_ANEXO_I_BRACKETS.faixa_6.upToAnnualRevenueBrl, 4_800_000);
+  });
+
+  const lucroRealInput = (overrides: Record<string, unknown> = {}) => brInput({
+    sellingPriceBrl: 100,
+    baseLastMileBrl: 6,
+    localCostBrl: 12,
+    returnRatePct: 0,
+    channelFeeOptions: { amazonFulfillment: 'self' },
+    tax: { kind: 'local_lucro_real', originUf: 'SP', destUf: 'SP', goodsOrigin: 'domestic' },
+    ...overrides,
+  });
+
+  it('computes Lucro Real non-cumulative PIS/COFINS with goods credit and IRPJ/CSLL on positive profit', () => {
+    const result = computeOrderEconomics('amazon_br', lucroRealInput())!;
+    const tax = result.taxBreakdown;
+    assert.equal(tax.kind, 'local_lucro_real');
+    if (tax.kind !== 'local_lucro_real') return;
+    close(tax.pisCofinsGrossBrl, 9.25);
+    close(tax.pisCofinsCreditBrl, 12 * 0.0925);
+    close(tax.pisCofinsBrl, 9.25 - 12 * 0.0925);
+    close(result.costStack.platformFeeBrl, 14);
+    close(result.costStack.goodsBrl + result.costStack.lastMileBrl + result.costStack.platformFeeBrl, 32);
+    close(tax.preIncomeTaxProfitBrl, 100 - 32 - tax.pisCofinsBrl);
+    close(tax.irpjCsllBrl, (100 - 32 - tax.pisCofinsBrl) * 0.24);
+    close(result.netProfitBrl, 100 - 32 - tax.sellerTaxBrl);
+    close(result.totalCostBrl + result.netProfitBrl, 100);
+  });
+
+  it('drops the PIS/COFINS credit when pisCofinsCreditOnGoods is false', () => {
+    const withCredit = computeOrderEconomics('amazon_br', lucroRealInput())!;
+    const without = computeOrderEconomics('amazon_br', {
+      ...lucroRealInput(),
+      tax: { kind: 'local_lucro_real' as const, originUf: 'SP' as const, destUf: 'SP' as const, pisCofinsCreditOnGoods: false },
+    })!;
+    const taxWith = withCredit.taxBreakdown.kind === 'local_lucro_real' ? withCredit.taxBreakdown : null;
+    const taxWithout = without.taxBreakdown.kind === 'local_lucro_real' ? without.taxBreakdown : null;
+    assert.ok(taxWith && taxWithout);
+    close(taxWithout.pisCofinsCreditBrl, 0);
+    close(taxWithout.pisCofinsBrl, 9.25);
+    assert.ok(without.netProfitBrl < withCredit.netProfitBrl);
+  });
+
+  it('never charges IRPJ/CSLL on a loss-making order but keeps break-even solvable and monotonic', () => {
+    const result = computeOrderEconomics('amazon_br', lucroRealInput({ sellingPriceBrl: 20 }))!;
+    const tax = result.taxBreakdown;
+    assert.equal(tax.kind, 'local_lucro_real');
+    if (tax.kind !== 'local_lucro_real') return;
+    assert.ok(tax.preIncomeTaxProfitBrl < 0);
+    close(tax.irpjCsllBrl, 0);
+    assert.ok(result.netProfitBrl < 0);
+    const profitable = computeOrderEconomics('amazon_br', lucroRealInput())!;
+    assert.ok(profitable.breakEvenPriceBrl !== null && profitable.breakEvenPriceBrl > 20 && profitable.breakEvenPriceBrl < 100);
+    const atBreakEven = computeOrderEconomics('amazon_br', { ...lucroRealInput(), sellingPriceBrl: profitable.breakEvenPriceBrl! })!;
+    assert.ok(Math.abs(atBreakEven.netProfitBrl) < 0.02, `break-even residual ${atBreakEven.netProfitBrl}`);
+  });
+
+  it('adds ICMS-ST on realized revenue inside seller tax for every local regime', () => {
+    const simples = computeOrderEconomics('shopee_br', brInput({ icmsStPct: 10, returnRatePct: 0 }))!;
+    const base = computeOrderEconomics('shopee_br', brInput({ returnRatePct: 0 }))!;
+    close(simples.taxBreakdown.icmsStBrl, 10);
+    close(simples.sellerTaxBrl - base.sellerTaxBrl, 10);
+    close(simples.costStack.taxBrl, simples.sellerTaxBrl);
+    const presumido = computeOrderEconomics('shopee_br', {
+      ...brInput({ icmsStPct: 10, returnRatePct: 0 }),
+      tax: { kind: 'local_lucro_presumido', destUf: 'SP' },
+    })!;
+    close(presumido.taxBreakdown.icmsStBrl, 10);
+  });
+
+  it('books capital cost on goods plus first mile and preserves the accounting identity', () => {
+    const br = computeOrderEconomics('amazon_br', { ...lucroRealInput({ capitalCostPct: 10 }), tax: { kind: 'local_simples' as const, simplesRatePct: 6 } })!;
+    close(br.costStack.capitalCostBrl, 1.2);
+    close(br.totalCostBrl + br.netProfitBrl, br.sellingPriceBrl);
+    const cn = computeOrderEconomics('shopee_br', cnInput({ capitalCostPct: 10 }))!;
+    close(cn.costStack.capitalCostBrl, (10 * 0.8 + 5 * 0.8) * 0.1);
+    close(cn.totalCostBrl + cn.netProfitBrl, cn.sellingPriceBrl);
+    const zero = computeOrderEconomics('shopee_br', cnInput())!;
+    close(zero.costStack.capitalCostBrl, 0);
+  });
+
+  it('capital cost is an input-level cost, not a percentage of revenue', () => {
+    const lowPrice = computeOrderEconomics('shopee_br', cnInput({ capitalCostPct: 10, sellingPriceBrl: 100 }))!;
+    const highPrice = computeOrderEconomics('shopee_br', cnInput({ capitalCostPct: 10, sellingPriceBrl: 200 }))!;
+    close(lowPrice.costStack.capitalCostBrl, highPrice.costStack.capitalCostBrl);
   });
 });
 

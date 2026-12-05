@@ -309,8 +309,9 @@ const PLATFORM_FEES: BrazilPlatformFeeBenchmark[] = [
     supportsAffiliate: false,
     notesZh: [
       'Clássico 通常约 10% 至 14%，Premium 通常约 15% 至 19%，具体取决于类目。',
-      '2026-03 后固定费取决于物流方式。Full、Coleta 或 Agência 低价单不再收固定费，但按重量和价格带收取 Envios 成本；Flex 或自发货低价单仍可能保留固定费。',
-      '低于 79 BRL 的单品在 Flex 或自发货下要同时核对固定费与强制包邮门槛。',
+      'Full/Coleta 的 <R$79 订单使用 Envios 起始运费，固定费为 0；该 Envios 运费与通用最后一公里运费互斥，只能二选一。',
+      'Flex/Self 的 <R$79 订单收 R$6.75 固定费，并叠加卖家自配送成本。',
+      '≥R$79 订单触发 Mercado Envios 强制包邮；该包邮成本同样与通用最后一公里运费互斥。',
     ],
   }),
   platformBenchmark({
@@ -354,11 +355,22 @@ const PLATFORM_FEES: BrazilPlatformFeeBenchmark[] = [
     channel: 'amazon_br',
     label: 'Amazon Brasil',
     tiers: AMAZON_TIERS,
+    priceCliffs: [
+      {
+        cliffKey: 'amazon_fulfillment_cliff_79',
+        thresholdBrl: 79,
+        kind: 'fee_tier_jump',
+        descriptionZh: 'FBA/DBA 履约费在 R$79 跳档：<R$79 约 R$5.65 至 R$6.05，≥R$79 约 R$10.05 至 R$15.55+。',
+        descriptionPt: 'A taxa de fulfillment FBA/DBA salta em R$79: abaixo de R$79 fica cerca de R$5,65 a R$6,05; a partir de R$79 fica cerca de R$10,05 a R$15,55+.',
+        recommendedBelowBrl: 78.9,
+      },
+    ],
     requiresLocalCnpj: true,
     supportsAffiliate: false,
     notesZh: [
       '销售佣金按类目多为 10% 至 15%，并有单件最低佣金。',
-      'Individual 计划按售出商品收 2 BRL/件。Professional 计划按月订阅，不把月租摊入此单件基准；DBA/FBA 物流费另算。',
+      'Individual 计划按售出商品收 2 BRL/件。Professional 计划按月订阅，不把月租摊入此单件基准。',
+      'FBA/DBA 履约费按重量分档：<R$79 通常约 R$5.65 至 R$6.05，≥R$79 跳到约 R$10.05 至 R$15.55+；该履约费与通用最后一公里运费互斥，不能重复计入。',
     ],
   }),
 ];

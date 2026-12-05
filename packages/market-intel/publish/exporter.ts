@@ -423,6 +423,7 @@ function buildMacroSnapshot(store: MarketIntelStore, editionDate: string, genera
       cnyBrlStatus: cnyCross.cnyBrlStatus,
       cnyBrlWarning: cnyCross.cnyBrlWarning,
       impliedUsdCny: cnyCross.impliedUsdCny,
+      usdCny: cnyCross.usdCny,
       fxDateGapDays: cnyCross.fxDateGapDays,
       selicPct: latestMacro(selicSeries)?.value ?? null,
       selicDate: latestMacro(selicSeries)?.period ?? null,

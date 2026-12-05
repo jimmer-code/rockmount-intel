@@ -141,6 +141,7 @@ export interface MacroLatestSnapshot {
   cnyBrlStatus?: 'ok' | 'degraded' | 'invalid';
   cnyBrlWarning?: string | null;
   impliedUsdCny?: number | null;
+  usdCny?: number | null;
   fxDateGapDays?: number | null;
   selicPct: number | null;
   selicDate: string | null;

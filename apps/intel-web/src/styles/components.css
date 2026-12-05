@@ -2482,7 +2482,7 @@ html:has(dialog[open]) {
 }
 
 .sim-group > legend,
-.sim-ref > summary {
+.sim-pro-tax > summary {
   float: left;
   width: 100%;
   padding: 0;
@@ -2499,10 +2499,15 @@ html:has(dialog[open]) {
   margin-top: 10px;
 }
 
-.sim-ref > summary {
+.sim-pro-tax > summary {
   float: none;
-  min-height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 32px;
   cursor: pointer;
+  list-style-position: inside;
 }
 
 .sim-price {
@@ -2590,6 +2595,7 @@ html:has(dialog[open]) {
 
 .sim-field {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -2612,8 +2618,7 @@ html:has(dialog[open]) {
 }
 
 .sim-field__input input,
-.sim-field__input select,
-.sim-ref select {
+.sim-field__input select {
   height: 34px;
   border: 1px solid var(--rule);
   border-radius: var(--radius);
@@ -2637,6 +2642,14 @@ html:has(dialog[open]) {
   min-width: 22px;
   font-size: 12px;
   color: var(--ink-3);
+}
+
+.sim-field__hint {
+  flex: 1 0 100%;
+  margin-top: -4px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--partial);
 }
 
 .sim-field--range {
@@ -2732,21 +2745,6 @@ html:has(dialog[open]) {
   color: var(--ink-3);
 }
 
-.sim-ref select {
-  width: 100%;
-  padding: 0 8px;
-}
-
-.sim-ref__band {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.sim-ref__band .chip {
-  height: 36px;
-}
-
 .prefill {
   display: flex;
   flex-wrap: wrap;
@@ -2758,6 +2756,176 @@ html:has(dialog[open]) {
   border-radius: var(--radius);
   background: var(--accent-wash);
   font-size: 13px;
+}
+
+
+.sim-affpresets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.sim-affpresets button {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.sim-affpresets button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 650;
+}
+
+.sim-affpresets--compact {
+  gap: 4px;
+}
+
+.sim-affpresets--compact button {
+  min-height: 28px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.sim-affbadge {
+  display: inline-flex;
+  margin-left: 7px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in oklab, var(--running) 12%, var(--surface));
+  color: var(--running);
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.sim-pro-tax {
+  margin-top: 12px;
+  padding-top: 10px;
+}
+
+.sim-pro-tax__section {
+  display: grid;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.sim-pro-tax__section h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.sim-pro-tax__section .btn {
+  justify-self: start;
+}
+
+.sim-pro-tax__grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+
+.sim-pro-tax__grid .sim-note {
+  grid-column: 1 / -1;
+}
+
+.sim-pro-tax__reform {
+  padding-top: 8px;
+  border-top: 1px solid var(--rule-soft);
+}
+
+.sim-pills--compact button {
+  min-height: 30px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.kit-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.kit-card {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+  background: var(--paper);
+}
+
+.kit-card--healthy {
+  border-top: 3px solid var(--ok);
+}
+
+.kit-card--thin {
+  border-top: 3px solid var(--partial);
+}
+
+.kit-card--loss {
+  border-top: 3px solid var(--error);
+}
+
+.kit-card header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 8px;
+  min-height: 24px;
+}
+
+.kit-card h3 {
+  font-size: 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.kit-card__warn {
+  white-space: normal;
+  text-align: left;
+}
+
+.kit-card__price {
+  margin-top: 6px;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.kit-card__price-label {
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.kit-card dl {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0 0;
+  font-size: 12.5px;
+}
+
+.kit-card dl > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.kit-card dt {
+  color: var(--ink-3);
+}
+
+.kit-card dd {
+  margin: 0;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
 }
 
 /* Hero verdict */
@@ -3047,6 +3215,13 @@ html:has(dialog[open]) {
       "verdict"
       "inputs"
       "details";
+  }
+}
+
+@media (max-width: 760px) {
+  .kit-grid,
+  .sim-pro-tax__grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
